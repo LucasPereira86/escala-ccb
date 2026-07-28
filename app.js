@@ -262,27 +262,53 @@ async function addMember() {
     nameInput.focus();
 }
 
+function getPartnerName(partnerId, members) {
+    if (!partnerId) return null;
+    const allLists = ['porteiros', 'auxiliares', 'som', 'brigadista_irmao', 'brigadista_irma'];
+    for (const list of allLists) {
+        if (members[list]) {
+            const found = members[list].find(m => String(m.id) === String(partnerId));
+            if (found) return found.name;
+        }
+    }
+    return null;
+}
+
 function updatePartnerDropdown() {
     const select = document.getElementById('member-partner');
     if (!select) return;
 
-    const members = getMembers();
-    const allMembers = [
-        ...members.porteiros.map(m => ({ ...m, role: 'Porteiro' })),
-        ...members.auxiliares.map(m => ({ ...m, role: 'Auxiliar' })),
-        ...(members.som || []).map(m => ({ ...m, role: 'Som' }))
-    ];
+    try {
+        const members = getMembers() || {};
+        const porteiros = (members.porteiros || []).map(m => ({ ...m, role: 'Porteiro' }));
+        const auxiliares = (members.auxiliares || []).map(m => ({ ...m, role: 'Auxiliar' }));
+        const som = (members.som || []).map(m => ({ ...m, role: 'Som' }));
+        const brigadistaIrmao = (members.brigadista_irmao || []).map(m => ({ ...m, role: 'Brigadista Irmão' }));
+        const brigadistaIrma = (members.brigadista_irma || []).map(m => ({ ...m, role: 'Brigadista Irmã' }));
 
-    // Save current selection to restore if possible
-    const currentVal = select.value;
+        const allMembers = [
+            ...porteiros,
+            ...auxiliares,
+            ...som,
+            ...brigadistaIrmao,
+            ...brigadistaIrma
+        ];
 
-    select.innerHTML = '<option value="">-- Ninguém (Sem vínculo) --</option>';
+        // Save current selection to restore if possible
+        const currentVal = select.value;
 
-    allMembers.sort((a, b) => a.name.localeCompare(b.name)).forEach(m => {
-        select.innerHTML += `<option value="${m.id}">${m.name} (${m.role})</option>`;
-    });
+        select.innerHTML = '<option value="">-- Ninguém (Sem vínculo) --</option>';
 
-    select.value = currentVal;
+        allMembers.sort((a, b) => a.name.localeCompare(b.name)).forEach(m => {
+            select.innerHTML += `<option value="${m.id}">${m.name} (${m.role})</option>`;
+        });
+
+        if (currentVal) {
+            select.value = currentVal;
+        }
+    } catch (error) {
+        console.error('Erro ao atualizar dropdown de parceiros:', error);
+    }
 }
 
 async function removeMember(type, id) {
@@ -295,9 +321,9 @@ async function removeMember(type, id) {
     const members = getMembers();
 
     if (type === 'porteiro') {
-        members.porteiros = members.porteiros.filter(m => m.id !== id);
+        members.porteiros = (members.porteiros || []).filter(m => m.id !== id);
     } else if (type === 'auxiliar') {
-        members.auxiliares = members.auxiliares.filter(m => m.id !== id);
+        members.auxiliares = (members.auxiliares || []).filter(m => m.id !== id);
     } else if (type === 'som') {
         if (members.som) {
             members.som = members.som.filter(m => m.id !== id);
@@ -311,6 +337,18 @@ async function removeMember(type, id) {
             members.brigadista_irma = members.brigadista_irma.filter(m => m.id !== id);
         }
     }
+
+    // Remover vínculo de parceiro que apontava para este membro
+    const allLists = ['porteiros', 'auxiliares', 'som', 'brigadista_irmao', 'brigadista_irma'];
+    allLists.forEach(listName => {
+        if (members[listName]) {
+            members[listName].forEach(m => {
+                if (String(m.partnerId) === String(id)) {
+                    m.partnerId = null;
+                }
+            });
+        }
+    });
 
     await saveMembers(members);
     loadMembers();
@@ -331,15 +369,18 @@ function loadMembers() {
 
     if (porteirosList) {
         porteirosList.innerHTML = '';
+        const porteiros = members.porteiros || [];
 
-        if (members.porteiros.length === 0) {
+        if (porteiros.length === 0) {
             porteirosEmpty.style.display = 'block';
         } else {
             porteirosEmpty.style.display = 'none';
-            members.porteiros.forEach(member => {
+            porteiros.forEach(member => {
+                const partnerName = getPartnerName(member.partnerId, members);
+                const partnerBadge = partnerName ? `<span class="partner-badge" style="font-size: 0.8em; color: #4f46e5; background: #eef2ff; padding: 2px 6px; border-radius: 10px; margin-left: 6px; font-weight: 500;">👥 ${partnerName}</span>` : '';
                 porteirosList.innerHTML += `
                     <li class="member-item">
-                        <span class="member-name">${member.name}</span>
+                        <span class="member-name">${member.name}${partnerBadge}</span>
                         <button class="btn-danger" onclick="removeMember('porteiro', ${member.id})">
                             Remover
                         </button>
@@ -355,15 +396,18 @@ function loadMembers() {
 
     if (auxiliaresList) {
         auxiliaresList.innerHTML = '';
+        const auxiliares = members.auxiliares || [];
 
-        if (members.auxiliares.length === 0) {
+        if (auxiliares.length === 0) {
             auxiliaresEmpty.style.display = 'block';
         } else {
             auxiliaresEmpty.style.display = 'none';
-            members.auxiliares.forEach(member => {
+            auxiliares.forEach(member => {
+                const partnerName = getPartnerName(member.partnerId, members);
+                const partnerBadge = partnerName ? `<span class="partner-badge" style="font-size: 0.8em; color: #4f46e5; background: #eef2ff; padding: 2px 6px; border-radius: 10px; margin-left: 6px; font-weight: 500;">👥 ${partnerName}</span>` : '';
                 auxiliaresList.innerHTML += `
                     <li class="member-item">
-                        <span class="member-name">${member.name}</span>
+                        <span class="member-name">${member.name}${partnerBadge}</span>
                         <button class="btn-danger" onclick="removeMember('auxiliar', ${member.id})">
                             Remover
                         </button>
@@ -386,9 +430,11 @@ function loadMembers() {
         } else {
             somEmpty.style.display = 'none';
             somMembers.forEach(member => {
+                const partnerName = getPartnerName(member.partnerId, members);
+                const partnerBadge = partnerName ? `<span class="partner-badge" style="font-size: 0.8em; color: #4f46e5; background: #eef2ff; padding: 2px 6px; border-radius: 10px; margin-left: 6px; font-weight: 500;">👥 ${partnerName}</span>` : '';
                 somList.innerHTML += `
                     <li class="member-item">
-                        <span class="member-name">${member.name}</span>
+                        <span class="member-name">${member.name}${partnerBadge}</span>
                         <button class="btn-danger" onclick="removeMember('som', ${member.id})">
                             Remover
                         </button>
@@ -411,9 +457,11 @@ function loadMembers() {
         } else {
             brigadistaIrmaoEmpty.style.display = 'none';
             brigadistaIrmaoMembers.forEach(member => {
+                const partnerName = getPartnerName(member.partnerId, members);
+                const partnerBadge = partnerName ? `<span class="partner-badge" style="font-size: 0.8em; color: #4f46e5; background: #eef2ff; padding: 2px 6px; border-radius: 10px; margin-left: 6px; font-weight: 500;">👥 ${partnerName}</span>` : '';
                 brigadistaIrmaoList.innerHTML += `
                     <li class="member-item">
-                        <span class="member-name">${member.name}</span>
+                        <span class="member-name">${member.name}${partnerBadge}</span>
                         <button class="btn-danger" onclick="removeMember('brigadista_irmao', ${member.id})">
                             Remover
                         </button>
@@ -436,9 +484,11 @@ function loadMembers() {
         } else {
             brigadistaIrmaEmpty.style.display = 'none';
             brigadistaIrmaMembers.forEach(member => {
+                const partnerName = getPartnerName(member.partnerId, members);
+                const partnerBadge = partnerName ? `<span class="partner-badge" style="font-size: 0.8em; color: #4f46e5; background: #eef2ff; padding: 2px 6px; border-radius: 10px; margin-left: 6px; font-weight: 500;">👥 ${partnerName}</span>` : '';
                 brigadistaIrmaList.innerHTML += `
                     <li class="member-item">
-                        <span class="member-name">${member.name}</span>
+                        <span class="member-name">${member.name}${partnerBadge}</span>
                         <button class="btn-danger" onclick="removeMember('brigadista_irma', ${member.id})">
                             Remover
                         </button>
