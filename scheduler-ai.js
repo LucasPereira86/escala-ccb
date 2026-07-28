@@ -14,7 +14,7 @@ const AI_SCHEDULER = {
     /**
      * Main function to generate the schedule
      */
-    generate: function (month, year, members, previousSchedule) {
+    generate: function (month, year, members, previousSchedule, getAssignedSomForDate) {
         console.log(`🤖 AI: Starting generation for ${month}/${year}`);
 
         const services = getServiceDays(month, year);
@@ -58,11 +58,14 @@ const AI_SCHEDULER = {
             const isSundayMorning = isSunday && service.type.includes('Manhã');
             const isSundayNight = isSunday && !service.type.includes('Manhã');
 
+            const somNamesOnDay = typeof getAssignedSomForDate === 'function' ? getAssignedSomForDate(serviceDate) : [];
+
             const serviceContext = {
                 date: serviceDate,
                 isWednesday,
                 isSundayMorning,
-                isSundayNight
+                isSundayNight,
+                somNamesOnDay
             };
 
             // Helpers to check if slot is already filled (by partner logic)
@@ -252,6 +255,11 @@ const AI_SCHEDULER = {
             // 2. Check Availability Rules (Day of week, etc)
             if (!this.checkAvailability(c, context)) return false;
 
+            // ✅ Excluir se escalado na escala de Som no mesmo dia
+            if (context.somNamesOnDay && context.somNamesOnDay.includes(c.name.trim().toLowerCase())) {
+                return false;
+            }
+
             // 3. ✅ CORREÇÃO 4: oncePerMonth como exclusão absoluta
             if (c.oncePerMonth && usageCount[c.id] >= 1) return false;
 
@@ -285,6 +293,7 @@ const AI_SCHEDULER = {
 
                     // Check partner availability for this time
                     if (!this.checkAvailability(partner, context)) return false;
+                    if (context.somNamesOnDay && context.somNamesOnDay.includes(partner.name.trim().toLowerCase())) return false;
                     if (partner.oncePerMonth && usageCount[partner.id] >= 1) return false;
                 }
             }

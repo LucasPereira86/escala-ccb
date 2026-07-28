@@ -707,6 +707,80 @@ async function deleteSchedule(id) {
 }
 
 // ========================================
+// CROSS-TAB EXCLUSION HELPERS (Porteiros ↔ Som)
+// ========================================
+
+function getAssignedPorteirosForDate(month, year, date) {
+    const assignedNames = new Set();
+    const targetDateStr = formatDate(date);
+    const targetDayStr = date.toDateString();
+
+    // 1. Check DOM elements if Porteiro form is currently rendered in HTML
+    const services = getServiceDays(month, year);
+    services.forEach((service, index) => {
+        if (service.date.toDateString() === targetDayStr) {
+            const serviceId = `${year}-${month}-${index}`;
+            const roles = ['porteiro-principal', 'porteiro-lateral', 'auxiliar-principal', 'auxiliar-lateral'];
+            roles.forEach(role => {
+                const el = document.getElementById(`${role}-${serviceId}`);
+                if (el && el.value) {
+                    assignedNames.add(el.value.trim().toLowerCase());
+                }
+            });
+        }
+    });
+
+    // 2. Check saved Porteiros schedule for this month/year in schedulesCache
+    const schedules = getSchedules();
+    const saved = schedules.find(s => s.month === month && s.year === year);
+    if (saved && saved.services) {
+        saved.services.forEach(svc => {
+            if (svc.date === targetDateStr || (svc.date && svc.date.startsWith(targetDateStr.split(' ')[0]))) {
+                if (svc.porteiroPrincipal) assignedNames.add(svc.porteiroPrincipal.trim().toLowerCase());
+                if (svc.porteiroLateral) assignedNames.add(svc.porteiroLateral.trim().toLowerCase());
+                if (svc.auxiliarPrincipal) assignedNames.add(svc.auxiliarPrincipal.trim().toLowerCase());
+                if (svc.auxiliarLateral) assignedNames.add(svc.auxiliarLateral.trim().toLowerCase());
+            }
+        });
+    }
+
+    return Array.from(assignedNames);
+}
+
+function getAssignedSomForDate(month, year, date) {
+    const assignedNames = new Set();
+    const targetDateStr = formatDate(date);
+    const targetDayStr = date.toDateString();
+
+    // 1. Check DOM elements in Som form
+    const services = getServiceDays(month, year);
+    services.forEach((service, index) => {
+        if (service.date.toDateString() === targetDayStr) {
+            const serviceId = `som-${year}-${month}-${index}`;
+            const el = document.getElementById(`som-operador-${serviceId}`);
+            if (el && el.value) {
+                assignedNames.add(el.value.trim().toLowerCase());
+            }
+        }
+    });
+
+    // 2. Check saved Som schedule for this month/year in somSchedulesCache
+    const somSchedules = getSomSchedules();
+    const saved = somSchedules.find(s => s.month === month && s.year === year);
+    if (saved && saved.services) {
+        saved.services.forEach(svc => {
+            if (svc.date === targetDateStr || (svc.date && svc.date.startsWith(targetDateStr.split(' ')[0]))) {
+                if (svc.operadorSom) assignedNames.add(svc.operadorSom.trim().toLowerCase());
+                if (svc.somPrincipal) assignedNames.add(svc.somPrincipal.trim().toLowerCase());
+                if (svc.somAuxiliar) assignedNames.add(svc.somAuxiliar.trim().toLowerCase());
+            }
+        });
+    }
+
+    return Array.from(assignedNames);
+}
+
+// ========================================
 // AI SCHEDULER HELPER
 // ========================================
 
@@ -740,7 +814,10 @@ function generateAISchedule() {
             const schedules = getSchedules();
             const previousSchedule = schedules.filter(s => s.month === prevMonth && s.year === prevYear);
 
-            const generatedSchedule = AI_SCHEDULER.generate(month, year, members, previousSchedule);
+            // Pass callback to check Som conflict on the same day
+            const getSomAssigned = (date) => getAssignedSomForDate(month, year, date);
+
+            const generatedSchedule = AI_SCHEDULER.generate(month, year, members, previousSchedule, getSomAssigned);
 
             // Fill the form
             generatedSchedule.forEach(item => {
@@ -1595,8 +1672,14 @@ function generateAISomSchedule() {
                 const isSundayMorning = service.date.getDay() === 0 && service.type.includes('Manhã');
                 const isSundayNight = service.date.getDay() === 0 && !service.type.includes('Manhã');
 
-                // ✅ CORREÇÃO 6a: Filtro inteligente com disponibilidade, oncePerMonth e consecutivo
-                let available = somMembers.filter(m => {
+                // ✅ Buscar nomes escalados como Porteiro no mesmo dia
+                const porteiroNamesOnDay = getAssignedPorteirosForDate(month, year, service.date);
+
+                // ✅ Filtro inteligente com disponibilidade, oncePerMonth e conflito de Porteiro no mesmo dia
+                let availableWithoutPorteiro = somMembers.filter(m => {
+                    // Excluir se escalado como Porteiro no mesmo dia
+                    if (porteiroNamesOnDay.includes(m.name.trim().toLowerCase())) return false;
+
                     // Disponibilidade: sem availability = indisponível
                     if (!m.availability) return false;
                     if (isWednesday && !m.availability.wednesday) return false;
@@ -1607,17 +1690,31 @@ function generateAISomSchedule() {
                     return true;
                 });
 
-                // Tentar excluir quem serviu no culto anterior (evitar consecutivo)
-                let withoutConsecutive = available;
+                // Tentar sem consecutivo
+                let withoutConsecutive = availableWithoutPorteiro;
                 if (index > 0) {
                     const prevAssigned = assignments.filter(a => a.serviceIndex === index - 1);
-                    withoutConsecutive = available.filter(m => {
+                    withoutConsecutive = availableWithoutPorteiro.filter(m => {
                         return !prevAssigned.some(a => a.memberId === m.id);
                     });
                 }
 
-                // Usar sem consecutivo se possível, senão fallback
-                const pool = withoutConsecutive.length > 0 ? withoutConsecutive : available;
+                // Hierarquia de fallback:
+                // 1. Sem conflito de porteiro + sem consecutivo
+                // 2. Sem conflito de porteiro (permitindo consecutivo)
+                // 3. Fallback permitindo conflito de porteiro caso não haja outro operador
+                let pool = withoutConsecutive;
+                if (pool.length === 0) pool = availableWithoutPorteiro;
+                if (pool.length === 0) {
+                    pool = somMembers.filter(m => {
+                        if (!m.availability) return false;
+                        if (isWednesday && !m.availability.wednesday) return false;
+                        if (isSundayMorning && !m.availability.sunday_morning) return false;
+                        if (isSundayNight && !m.availability.sunday_night) return false;
+                        if (m.oncePerMonth && usageCount[m.id] >= 1) return false;
+                        return true;
+                    });
+                }
 
                 if (pool.length > 0) {
                     // Shuffle and sort by usage (least used first)
