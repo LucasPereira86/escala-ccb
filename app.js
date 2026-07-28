@@ -330,27 +330,140 @@ function updatePartnerDropdown() {
     }
 }
 
-async function editMember(type, id) {
+function syncAllPartners(members) {
+    if (!members) return;
+    const allLists = ['porteiros', 'auxiliares', 'som', 'brigadista_irmao', 'brigadista_irma', 'brigadista'];
+
+    const allMembers = [];
+    allLists.forEach(listName => {
+        if (Array.isArray(members[listName])) {
+            members[listName].forEach(m => allMembers.push(m));
+        }
+    });
+
+    let changed = false;
+
+    allMembers.forEach(m => {
+        if (m.partnerId) {
+            const partner = allMembers.find(p => String(p.id) === String(m.partnerId));
+            if (partner) {
+                if (String(partner.partnerId) !== String(m.id)) {
+                    partner.partnerId = String(m.id);
+                    changed = true;
+                }
+            }
+        }
+    });
+
+    return changed;
+}
+
+function openEditModal(type, id) {
     const members = getMembers();
     const list = members[type] || [];
     const member = list.find(m => m.id === id);
     if (!member) return;
 
-    const newName = prompt('Editar nome do membro:', member.name);
-    if (newName === null) return;
-    const trimmed = newName.trim();
-    if (!trimmed) {
+    document.getElementById('edit-member-id').value = member.id;
+    document.getElementById('edit-member-type').value = type;
+    document.getElementById('edit-member-name').value = member.name || '';
+    document.getElementById('edit-member-once-month').checked = !!member.oncePerMonth;
+
+    const avail = member.availability || { wednesday: true, sunday_morning: true, sunday_night: true };
+    document.getElementById('edit-avail-wednesday').checked = !!avail.wednesday;
+    document.getElementById('edit-avail-sunday-morning').checked = !!avail.sunday_morning;
+    document.getElementById('edit-avail-sunday-night').checked = !!avail.sunday_night;
+
+    const partnerSelect = document.getElementById('edit-member-partner');
+    partnerSelect.innerHTML = '<option value="">-- Ninguém (Sem vínculo) --</option>';
+
+    const allLists = ['porteiros', 'auxiliares', 'som', 'brigadista_irmao', 'brigadista_irma', 'brigadista'];
+    const candidates = [];
+    allLists.forEach(l => {
+        if (members[l]) {
+            members[l].forEach(m => {
+                if (m.id !== member.id) candidates.push(m);
+            });
+        }
+    });
+
+    candidates.sort((a, b) => a.name.localeCompare(b.name)).forEach(m => {
+        partnerSelect.innerHTML += `<option value="${m.id}">${m.name}</option>`;
+    });
+
+    partnerSelect.value = member.partnerId || '';
+
+    document.getElementById('edit-member-modal').style.display = 'flex';
+}
+
+function closeEditModal() {
+    document.getElementById('edit-member-modal').style.display = 'none';
+}
+
+async function saveEditedMember() {
+    const id = parseInt(document.getElementById('edit-member-id').value);
+    const type = document.getElementById('edit-member-type').value;
+    const name = document.getElementById('edit-member-name').value.trim();
+    const partnerId = document.getElementById('edit-member-partner').value || null;
+    const oncePerMonth = document.getElementById('edit-member-once-month').checked;
+    const wednesday = document.getElementById('edit-avail-wednesday').checked;
+    const sunday_morning = document.getElementById('edit-avail-sunday-morning').checked;
+    const sunday_night = document.getElementById('edit-avail-sunday-night').checked;
+
+    if (!name) {
         alert('O nome não pode estar vazio.');
         return;
     }
 
-    showLoading('Atualizando...');
-    member.name = trimmed;
+    showLoading('Salvando alterações...');
 
+    const members = getMembers();
+    const list = members[type] || [];
+    const member = list.find(m => m.id === id);
+
+    if (member) {
+        const oldPartnerId = member.partnerId;
+
+        member.name = name;
+        member.partnerId = partnerId;
+        member.oncePerMonth = oncePerMonth;
+        member.availability = { wednesday, sunday_morning, sunday_night };
+
+        const allLists = ['porteiros', 'auxiliares', 'som', 'brigadista_irmao', 'brigadista_irma', 'brigadista'];
+
+        if (oldPartnerId && String(oldPartnerId) !== String(partnerId)) {
+            allLists.forEach(l => {
+                if (members[l]) {
+                    const oldP = members[l].find(m => String(m.id) === String(oldPartnerId));
+                    if (oldP && String(oldP.partnerId) === String(id)) {
+                        oldP.partnerId = null;
+                    }
+                }
+            });
+        }
+
+        if (partnerId) {
+            allLists.forEach(l => {
+                if (members[l]) {
+                    const newP = members[l].find(m => String(m.id) === String(partnerId));
+                    if (newP) {
+                        newP.partnerId = String(id);
+                    }
+                }
+            });
+        }
+    }
+
+    syncAllPartners(members);
     await saveMembers(members);
+    closeEditModal();
     loadMembers();
     updateDashboard();
     hideLoading();
+}
+
+function editMember(type, id) {
+    openEditModal(type, id);
 }
 
 async function removeMember(type, id) {
@@ -2338,6 +2451,8 @@ function generateAIBrigadistaSchedule() {
 window.switchTab = switchTab;
 window.removeMember = removeMember;
 window.editMember = editMember;
+window.closeEditModal = closeEditModal;
+window.saveEditedMember = saveEditedMember;
 window.generateScheduleForm = generateScheduleForm;
 window.saveSchedule = saveSchedule;
 window.generatePDF = generatePDF;

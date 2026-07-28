@@ -532,6 +532,46 @@
         </footer>
     </div>
 
+    <!-- Modal Editar Membro -->
+    <div id="edit-member-modal" class="loading-overlay" style="display: none;">
+        <div class="loading-content" style="text-align: left; max-width: 500px; width: 92%; padding: 1.8rem; border-radius: 12px;">
+            <h3 style="margin-bottom: 15px; color: var(--primary); font-size: 1.2rem;">✏️ Editar Membro</h3>
+            <input type="hidden" id="edit-member-id">
+            <input type="hidden" id="edit-member-type">
+
+            <div style="margin-bottom: 12px;">
+                <label for="edit-member-name" style="display: block; margin-bottom: 4px; font-weight: 500;">Nome do Membro</label>
+                <input type="text" id="edit-member-name" style="width: 100%; padding: 8px 12px; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box;" required>
+            </div>
+
+            <div style="margin-bottom: 12px;">
+                <label for="edit-member-partner" style="display: block; margin-bottom: 4px; font-weight: 500;">Dupla / Casal (Este membro só serve junto com...)</label>
+                <select id="edit-member-partner" style="width: 100%; padding: 8px 12px; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box;">
+                    <option value="">-- Ninguém (Sem vínculo) --</option>
+                </select>
+                <small style="color: #64748b; display: block; margin-top: 4px;">Selecione a dupla ou cônjuge de escala.</small>
+            </div>
+
+            <div style="margin-bottom: 15px;">
+                <label style="cursor: pointer;"><input type="checkbox" id="edit-member-once-month"> Escalar apenas 1 vez por mês</label>
+            </div>
+
+            <div style="margin-bottom: 20px;">
+                <label style="display: block; margin-bottom: 6px; font-weight: 500;">Disponibilidade (Dias que PODE servir):</label>
+                <div style="display: flex; gap: 12px; flex-wrap: wrap;">
+                    <label style="cursor: pointer;"><input type="checkbox" id="edit-avail-wednesday"> Quarta-feira</label>
+                    <label style="cursor: pointer;"><input type="checkbox" id="edit-avail-sunday-morning"> Dom (Manhã)</label>
+                    <label style="cursor: pointer;"><input type="checkbox" id="edit-avail-sunday-night"> Dom (Noite)</label>
+                </div>
+            </div>
+
+            <div style="display: flex; justify-content: flex-end; gap: 10px;">
+                <button type="button" class="btn-secondary" onclick="closeEditModal()">Cancelar</button>
+                <button type="button" class="btn-primary" onclick="saveEditedMember()">💾 Salvar Alterações</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Firebase SDK -->
     <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
