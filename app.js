@@ -229,6 +229,21 @@ async function addMember() {
         members.brigadista_irma.push(newMember);
     }
 
+    // ✅ CORREÇÃO 7: Vínculo bidirecional de parceiros
+    if (newMember.partnerId) {
+        const allLists = ['porteiros', 'auxiliares', 'som', 'brigadista_irmao', 'brigadista_irma'];
+        for (const list of allLists) {
+            if (members[list]) {
+                const partner = members[list].find(m => String(m.id) === String(newMember.partnerId));
+                if (partner) {
+                    partner.partnerId = String(newMember.id);
+                    console.log(`🔗 Vínculo bidirecional: ${newMember.name} ↔ ${partner.name}`);
+                    break;
+                }
+            }
+        }
+    }
+
     await saveMembers(members);
     loadMembers();
     updateDashboard();
@@ -715,7 +730,17 @@ function generateAISchedule() {
     // Small delay to allow UI to render the loading state
     setTimeout(() => {
         try {
-            const generatedSchedule = AI_SCHEDULER.generate(month, year, members);
+            // ✅ CORREÇÃO 2: Buscar escala do mês anterior para balanceamento
+            let prevMonth = month - 1;
+            let prevYear = year;
+            if (prevMonth < 0) {
+                prevMonth = 11;
+                prevYear--;
+            }
+            const schedules = getSchedules();
+            const previousSchedule = schedules.filter(s => s.month === prevMonth && s.year === prevYear);
+
+            const generatedSchedule = AI_SCHEDULER.generate(month, year, members, previousSchedule);
 
             // Fill the form
             generatedSchedule.forEach(item => {
@@ -1546,29 +1571,62 @@ function generateAISomSchedule() {
             const usageCount = {};
             somMembers.forEach(m => { usageCount[m.id] = 0; });
 
+            // ✅ CORREÇÃO 6a: Considerar mês anterior para balanceamento
+            let prevMonth = month - 1;
+            let prevYear = year;
+            if (prevMonth < 0) { prevMonth = 11; prevYear--; }
+            const prevSomSchedules = getSomSchedules().filter(s => s.month === prevMonth && s.year === prevYear);
+            if (prevSomSchedules.length > 0) {
+                const nameToId = {};
+                somMembers.forEach(m => { nameToId[m.name] = m.id; });
+                prevSomSchedules.forEach(entry => {
+                    if (entry.somOperador && nameToId[entry.somOperador] !== undefined) {
+                        usageCount[nameToId[entry.somOperador]] += 0.5;
+                    }
+                });
+            }
+
+            // Track assignments for consecutive check
+            const assignments = []; // [{serviceIndex, memberId}]
+
             services.forEach((service, index) => {
                 const serviceId = `som-${year}-${month}-${index}`;
                 const isWednesday = service.date.getDay() === 3;
                 const isSundayMorning = service.date.getDay() === 0 && service.type.includes('Manhã');
                 const isSundayNight = service.date.getDay() === 0 && !service.type.includes('Manhã');
 
-                // Filter available operators
-                const available = somMembers.filter(m => {
-                    if (!m.availability) return true;
+                // ✅ CORREÇÃO 6a: Filtro inteligente com disponibilidade, oncePerMonth e consecutivo
+                let available = somMembers.filter(m => {
+                    // Disponibilidade: sem availability = indisponível
+                    if (!m.availability) return false;
                     if (isWednesday && !m.availability.wednesday) return false;
                     if (isSundayMorning && !m.availability.sunday_morning) return false;
                     if (isSundayNight && !m.availability.sunday_night) return false;
+                    // oncePerMonth como exclusão absoluta
                     if (m.oncePerMonth && usageCount[m.id] >= 1) return false;
                     return true;
                 });
 
-                if (available.length > 0) {
-                    // Shuffle and sort by usage (least used first)
-                    available.sort(() => Math.random() - 0.5);
-                    available.sort((a, b) => (usageCount[a.id] || 0) - (usageCount[b.id] || 0));
+                // Tentar excluir quem serviu no culto anterior (evitar consecutivo)
+                let withoutConsecutive = available;
+                if (index > 0) {
+                    const prevAssigned = assignments.filter(a => a.serviceIndex === index - 1);
+                    withoutConsecutive = available.filter(m => {
+                        return !prevAssigned.some(a => a.memberId === m.id);
+                    });
+                }
 
-                    const selected = available[0];
+                // Usar sem consecutivo se possível, senão fallback
+                const pool = withoutConsecutive.length > 0 ? withoutConsecutive : available;
+
+                if (pool.length > 0) {
+                    // Shuffle and sort by usage (least used first)
+                    pool.sort(() => Math.random() - 0.5);
+                    pool.sort((a, b) => (usageCount[a.id] || 0) - (usageCount[b.id] || 0));
+
+                    const selected = pool[0];
                     usageCount[selected.id]++;
+                    assignments.push({ serviceIndex: index, memberId: selected.id });
 
                     const selectEl = document.getElementById(`som-operador-${serviceId}`);
                     if (selectEl) {
@@ -1966,16 +2024,40 @@ function generateAIBrigadistaSchedule() {
             brigadistaIrmaoMembers.forEach(m => { irmaoUsage[m.id] = 0; });
             brigadistaIrmaMembers.forEach(m => { irmaUsage[m.id] = 0; });
 
+            // ✅ CORREÇÃO 6b: Considerar mês anterior para balanceamento
+            let prevMonth = month - 1;
+            let prevYear = year;
+            if (prevMonth < 0) { prevMonth = 11; prevYear--; }
+            const prevBrigSchedules = getBrigadistaSchedules().filter(s => s.month === prevMonth && s.year === prevYear);
+            if (prevBrigSchedules.length > 0) {
+                const irmaoNameToId = {};
+                const irmaNameToId = {};
+                brigadistaIrmaoMembers.forEach(m => { irmaoNameToId[m.name] = m.id; });
+                brigadistaIrmaMembers.forEach(m => { irmaNameToId[m.name] = m.id; });
+                prevBrigSchedules.forEach(entry => {
+                    if (entry.brigadistaIrmao && irmaoNameToId[entry.brigadistaIrmao] !== undefined) {
+                        irmaoUsage[irmaoNameToId[entry.brigadistaIrmao]] += 0.5;
+                    }
+                    if (entry.brigadistaIrma && irmaNameToId[entry.brigadistaIrma] !== undefined) {
+                        irmaUsage[irmaNameToId[entry.brigadistaIrma]] += 0.5;
+                    }
+                });
+            }
+
+            // Track assignments for consecutive check
+            const irmaoAssignments = [];
+            const irmaAssignments = [];
+
             services.forEach((service, index) => {
                 const serviceId = `${year}-${month}-${index}`;
                 const isWednesday = service.date.getDay() === 3;
                 const isSundayMorning = service.date.getDay() === 0 && service.type.includes('Manhã');
                 const isSundayNight = service.date.getDay() === 0 && !service.type.includes('Manhã');
 
-                // Select Irmão brigadista
+                // ✅ CORREÇÃO 6b: Irmão com lógica inteligente
                 if (brigadistaIrmaoMembers.length > 0) {
-                    const availableIrmaos = brigadistaIrmaoMembers.filter(m => {
-                        if (!m.availability) return true;
+                    let availableIrmaos = brigadistaIrmaoMembers.filter(m => {
+                        if (!m.availability) return false;
                         if (isWednesday && !m.availability.wednesday) return false;
                         if (isSundayMorning && !m.availability.sunday_morning) return false;
                         if (isSundayNight && !m.availability.sunday_night) return false;
@@ -1983,13 +2065,23 @@ function generateAIBrigadistaSchedule() {
                         return true;
                     });
 
-                    if (availableIrmaos.length > 0) {
-                        // Shuffle and sort by usage (least used first)
-                        availableIrmaos.sort(() => Math.random() - 0.5);
-                        availableIrmaos.sort((a, b) => (irmaoUsage[a.id] || 0) - (irmaoUsage[b.id] || 0));
+                    // Tentar sem consecutivo
+                    let withoutConsecutive = availableIrmaos;
+                    if (index > 0) {
+                        const prevAssigned = irmaoAssignments.filter(a => a.serviceIndex === index - 1);
+                        withoutConsecutive = availableIrmaos.filter(m => {
+                            return !prevAssigned.some(a => a.memberId === m.id);
+                        });
+                    }
+                    const pool = withoutConsecutive.length > 0 ? withoutConsecutive : availableIrmaos;
 
-                        const selected = availableIrmaos[0];
+                    if (pool.length > 0) {
+                        pool.sort(() => Math.random() - 0.5);
+                        pool.sort((a, b) => (irmaoUsage[a.id] || 0) - (irmaoUsage[b.id] || 0));
+
+                        const selected = pool[0];
                         irmaoUsage[selected.id]++;
+                        irmaoAssignments.push({ serviceIndex: index, memberId: selected.id });
 
                         const selectEl = document.getElementById(`brigadista-irmao-${serviceId}`);
                         if (selectEl) {
@@ -1998,10 +2090,10 @@ function generateAIBrigadistaSchedule() {
                     }
                 }
 
-                // Select Irmã brigadista
+                // ✅ CORREÇÃO 6b: Irmã com lógica inteligente
                 if (brigadistaIrmaMembers.length > 0) {
-                    const availableIrmas = brigadistaIrmaMembers.filter(m => {
-                        if (!m.availability) return true;
+                    let availableIrmas = brigadistaIrmaMembers.filter(m => {
+                        if (!m.availability) return false;
                         if (isWednesday && !m.availability.wednesday) return false;
                         if (isSundayMorning && !m.availability.sunday_morning) return false;
                         if (isSundayNight && !m.availability.sunday_night) return false;
@@ -2009,13 +2101,23 @@ function generateAIBrigadistaSchedule() {
                         return true;
                     });
 
-                    if (availableIrmas.length > 0) {
-                        // Shuffle and sort by usage (least used first)
-                        availableIrmas.sort(() => Math.random() - 0.5);
-                        availableIrmas.sort((a, b) => (irmaUsage[a.id] || 0) - (irmaUsage[b.id] || 0));
+                    // Tentar sem consecutivo
+                    let withoutConsecutive = availableIrmas;
+                    if (index > 0) {
+                        const prevAssigned = irmaAssignments.filter(a => a.serviceIndex === index - 1);
+                        withoutConsecutive = availableIrmas.filter(m => {
+                            return !prevAssigned.some(a => a.memberId === m.id);
+                        });
+                    }
+                    const pool = withoutConsecutive.length > 0 ? withoutConsecutive : availableIrmas;
 
-                        const selected = availableIrmas[0];
+                    if (pool.length > 0) {
+                        pool.sort(() => Math.random() - 0.5);
+                        pool.sort((a, b) => (irmaUsage[a.id] || 0) - (irmaUsage[b.id] || 0));
+
+                        const selected = pool[0];
                         irmaUsage[selected.id]++;
+                        irmaAssignments.push({ serviceIndex: index, memberId: selected.id });
 
                         const selectEl = document.getElementById(`brigadista-irma-${serviceId}`);
                         if (selectEl) {
