@@ -328,6 +328,28 @@ async function loadChurchInfoFromDb() {
     }
 }
 
+// Explicitly restore previous shared church_data to current user account
+async function restorePreviousDataFromDb() {
+    const path = getDataPath();
+    if (!path) return { success: false, message: 'Você precisa estar logado.' };
+
+    try {
+        const rootSnapshot = await database.ref('church_data').once('value');
+        const rootData = rootSnapshot.val();
+
+        if (!rootData) {
+            return { success: false, message: 'Nenhum dado anterior encontrado no banco principal.' };
+        }
+
+        // Copy everything from root church_data to user's isolated path
+        await database.ref(path).set(rootData);
+        return { success: true, message: 'Dados restaurados com sucesso!' };
+    } catch (error) {
+        console.error('Erro ao restaurar dados:', error);
+        return { success: false, message: 'Erro ao restaurar dados: ' + error.message };
+    }
+}
+
 // ========================================
 // UI HELPERS
 // ========================================
@@ -380,8 +402,10 @@ window.saveBrigadistaSchedulesToDb = saveBrigadistaSchedulesToDb;
 window.loadBrigadistaSchedulesFromDb = loadBrigadistaSchedulesFromDb;
 window.saveChurchInfoToDb = saveChurchInfoToDb;
 window.loadChurchInfoFromDb = loadChurchInfoFromDb;
+window.restorePreviousDataFromDb = restorePreviousDataFromDb;
 window.showLoading = showLoading;
 window.hideLoading = hideLoading;
 window.showError = showError;
 window.hideError = hideError;
+
 

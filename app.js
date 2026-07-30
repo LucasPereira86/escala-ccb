@@ -95,6 +95,23 @@ async function handleSaveChurchSettings(event) {
     }
 }
 
+async function handleRestorePreviousData() {
+    if (!confirm('Deseja restaurar os membros e escalas cadastrados anteriormente para a sua conta?')) {
+        return;
+    }
+    showLoading('Restaurando dados...');
+    const result = await restorePreviousDataFromDb();
+    hideLoading();
+    if (result.success) {
+        alert('✅ ' + result.message);
+        await loadDataFromFirebase();
+        updateDashboard();
+        updateNextServices();
+    } else {
+        alert('⚠️ ' + result.message);
+    }
+}
+
 // Month names in Portuguese
 const MONTH_NAMES = [
     'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
@@ -2586,3 +2603,9 @@ window.generateBrigadistaPDFForSchedule = generateBrigadistaPDFForSchedule;
 window.loadSavedBrigadistaSchedule = loadSavedBrigadistaSchedule;
 window.deleteBrigadistaSchedule = deleteBrigadistaSchedule;
 window.generateAIBrigadistaSchedule = generateAIBrigadistaSchedule;
+
+// Settings & Recovery functions
+window.handleSaveChurchSettings = handleSaveChurchSettings;
+window.handleRestorePreviousData = handleRestorePreviousData;
+
+
