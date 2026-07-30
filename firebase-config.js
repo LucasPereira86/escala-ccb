@@ -133,7 +133,25 @@ async function saveMembersToDb(members) {
     }
 }
 
-// Load members from database (with automatic fallback to restore user's previous data)
+function isMembersEmpty(data) {
+    if (!data) return true;
+    const porteiros = data.porteiros || [];
+    const auxiliares = data.auxiliares || [];
+    const som = data.som || [];
+    const brigadista = data.brigadista || [];
+    const brigadista_irmao = data.brigadista_irmao || [];
+    const brigadista_irma = data.brigadista_irma || [];
+    return (porteiros.length + auxiliares.length + som.length + brigadista.length + brigadista_irmao.length + brigadista_irma.length) === 0;
+}
+
+function isEmptyList(data) {
+    if (!data) return true;
+    if (Array.isArray(data)) return data.length === 0;
+    if (typeof data === 'object') return Object.keys(data).length === 0;
+    return true;
+}
+
+// Load members from database (with robust recovery fallback)
 async function loadMembersFromDb() {
     const path = getDataPath();
     if (!path) return { porteiros: [], auxiliares: [], som: [], brigadista: [] };
@@ -142,12 +160,12 @@ async function loadMembersFromDb() {
         let snapshot = await database.ref(`${path}/members`).once('value');
         let data = snapshot.val();
 
-        // Fallback: If user node is empty, recover from existing root church_data/members
-        if (!data) {
+        // Fallback: If user node has no members, recover from existing root church_data/members
+        if (isMembersEmpty(data)) {
             const rootSnapshot = await database.ref('church_data/members').once('value');
-            data = rootSnapshot.val();
-            if (data) {
-                // Auto-migrate previous data to user's isolated node
+            const rootData = rootSnapshot.val();
+            if (!isMembersEmpty(rootData)) {
+                data = rootData;
                 await database.ref(`${path}/members`).set(data);
             }
         }
@@ -172,7 +190,7 @@ async function saveSchedulesToDb(schedules) {
     }
 }
 
-// Load schedules from database (with automatic fallback)
+// Load schedules from database (with robust recovery fallback)
 async function loadSchedulesFromDb() {
     const path = getDataPath();
     if (!path) return [];
@@ -181,10 +199,11 @@ async function loadSchedulesFromDb() {
         let snapshot = await database.ref(`${path}/schedules`).once('value');
         let data = snapshot.val();
 
-        if (!data) {
+        if (isEmptyList(data)) {
             const rootSnapshot = await database.ref('church_data/schedules').once('value');
-            data = rootSnapshot.val();
-            if (data) {
+            const rootData = rootSnapshot.val();
+            if (!isEmptyList(rootData)) {
+                data = rootData;
                 await database.ref(`${path}/schedules`).set(data);
             }
         }
@@ -209,7 +228,7 @@ async function saveSomSchedulesToDb(schedules) {
     }
 }
 
-// Load SOM schedules from database (with automatic fallback)
+// Load SOM schedules from database (with robust recovery fallback)
 async function loadSomSchedulesFromDb() {
     const path = getDataPath();
     if (!path) return [];
@@ -218,10 +237,11 @@ async function loadSomSchedulesFromDb() {
         let snapshot = await database.ref(`${path}/som_schedules`).once('value');
         let data = snapshot.val();
 
-        if (!data) {
+        if (isEmptyList(data)) {
             const rootSnapshot = await database.ref('church_data/som_schedules').once('value');
-            data = rootSnapshot.val();
-            if (data) {
+            const rootData = rootSnapshot.val();
+            if (!isEmptyList(rootData)) {
+                data = rootData;
                 await database.ref(`${path}/som_schedules`).set(data);
             }
         }
@@ -246,7 +266,7 @@ async function saveBrigadistaSchedulesToDb(schedules) {
     }
 }
 
-// Load BRIGADISTA schedules from database (with automatic fallback)
+// Load BRIGADISTA schedules from database (with robust recovery fallback)
 async function loadBrigadistaSchedulesFromDb() {
     const path = getDataPath();
     if (!path) return [];
@@ -255,10 +275,11 @@ async function loadBrigadistaSchedulesFromDb() {
         let snapshot = await database.ref(`${path}/brigadista_schedules`).once('value');
         let data = snapshot.val();
 
-        if (!data) {
+        if (isEmptyList(data)) {
             const rootSnapshot = await database.ref('church_data/brigadista_schedules').once('value');
-            data = rootSnapshot.val();
-            if (data) {
+            const rootData = rootSnapshot.val();
+            if (!isEmptyList(rootData)) {
+                data = rootData;
                 await database.ref(`${path}/brigadista_schedules`).set(data);
             }
         }
@@ -283,7 +304,7 @@ async function saveChurchInfoToDb(info) {
     }
 }
 
-// Load Church Info from database (with automatic fallback)
+// Load Church Info from database (with robust recovery fallback)
 async function loadChurchInfoFromDb() {
     const path = getDataPath();
     if (!path) return null;
@@ -292,10 +313,11 @@ async function loadChurchInfoFromDb() {
         let snapshot = await database.ref(`${path}/info`).once('value');
         let data = snapshot.val();
 
-        if (!data) {
+        if (!data || !data.city) {
             const rootSnapshot = await database.ref('church_data/info').once('value');
-            data = rootSnapshot.val();
-            if (data) {
+            const rootData = rootSnapshot.val();
+            if (rootData) {
+                data = rootData;
                 await database.ref(`${path}/info`).set(data);
             }
         }
