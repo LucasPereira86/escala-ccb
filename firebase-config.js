@@ -113,12 +113,10 @@ function getErrorMessage(code) {
 // DATABASE FUNCTIONS
 // ========================================
 
-// Get shared data path (all users see same data)
+// Get data path for current user (isolated data per user account)
 function getDataPath() {
-    // All users share the same church data
-    // Only logged in users can access
     if (!currentUser) return null;
-    return 'church_data';
+    return `users/${currentUser.uid}/church_data`;
 }
 
 // Save members to database
@@ -237,10 +235,13 @@ async function loadBrigadistaSchedulesFromDb() {
     }
 }
 
-// Save Church Info to database
+// Save Church Info to database for current user
 async function saveChurchInfoToDb(info) {
+    const path = getDataPath();
+    if (!path) return false;
+
     try {
-        await database.ref('church_data/info').set(info);
+        await database.ref(`${path}/info`).set(info);
         return true;
     } catch (error) {
         console.error('Erro ao salvar informações da igreja:', error);
@@ -248,10 +249,13 @@ async function saveChurchInfoToDb(info) {
     }
 }
 
-// Load Church Info from database
+// Load Church Info from database for current user
 async function loadChurchInfoFromDb() {
+    const path = getDataPath();
+    if (!path) return null;
+
     try {
-        const snapshot = await database.ref('church_data/info').once('value');
+        const snapshot = await database.ref(`${path}/info`).once('value');
         return snapshot.val() || null;
     } catch (error) {
         console.error('Erro ao carregar informações da igreja:', error);
