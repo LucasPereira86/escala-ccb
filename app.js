@@ -15,8 +15,7 @@ let CHURCH_INFO = {
     accessCode: 'CCB2026'
 };
 
-// Load Church Info on startup
-loadChurchInfo();
+// Church Info is loaded after login via initApp() -> loadChurchInfo()
 
 async function loadChurchInfo() {
     try {
@@ -81,6 +80,10 @@ async function handleSaveChurchSettings(event) {
     if (success) {
         CHURCH_INFO = { ...CHURCH_INFO, ...newInfo };
         updateChurchInfoUI();
+        // Also save the access code globally so new registrations use it
+        if (accessCode) {
+            await saveGlobalAccessCode(accessCode);
+        }
         msgEl.textContent = '✅ Configurações salvas com sucesso!';
         msgEl.style.display = 'block';
         msgEl.style.color = '#15803d';
@@ -185,8 +188,9 @@ async function handleRegister(event) {
         return;
     }
 
-    const requiredCode = (CHURCH_INFO.accessCode || 'CCB2026').trim();
-    if (accessCode !== requiredCode) {
+    // Fetch the global access code from Firebase (not per-user)
+    const requiredCode = await getGlobalAccessCode();
+    if (accessCode !== requiredCode.trim()) {
         if (errorEl) {
             errorEl.textContent = '🔑 Código de acesso da igreja incorreto. Solicite o código ao responsável.';
             errorEl.style.display = 'block';

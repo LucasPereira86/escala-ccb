@@ -119,6 +119,28 @@ function getDataPath() {
     return `users/${currentUser.uid}/church_data`;
 }
 
+// Get the global access code for registration (NOT per-user)
+async function getGlobalAccessCode() {
+    try {
+        const snapshot = await database.ref('settings/accessCode').once('value');
+        return snapshot.val() || 'CCB2026';
+    } catch (error) {
+        console.error('Erro ao buscar código de acesso:', error);
+        return 'CCB2026';
+    }
+}
+
+// Save the global access code (called when admin updates settings)
+async function saveGlobalAccessCode(code) {
+    try {
+        await database.ref('settings/accessCode').set(code);
+        return true;
+    } catch (error) {
+        console.error('Erro ao salvar código de acesso global:', error);
+        return false;
+    }
+}
+
 // Save members to database
 async function saveMembersToDb(members) {
     const path = getDataPath();
@@ -151,24 +173,14 @@ function isEmptyList(data) {
     return true;
 }
 
-// Load members from database (with robust recovery fallback)
+// Load members from database (isolated per user)
 async function loadMembersFromDb() {
     const path = getDataPath();
     if (!path) return { porteiros: [], auxiliares: [], som: [], brigadista: [] };
 
     try {
-        let snapshot = await database.ref(`${path}/members`).once('value');
-        let data = snapshot.val();
-
-        // Fallback: If user node has no members, recover from existing root church_data/members
-        if (isMembersEmpty(data)) {
-            const rootSnapshot = await database.ref('church_data/members').once('value');
-            const rootData = rootSnapshot.val();
-            if (!isMembersEmpty(rootData)) {
-                data = rootData;
-                await database.ref(`${path}/members`).set(data);
-            }
-        }
+        const snapshot = await database.ref(`${path}/members`).once('value');
+        const data = snapshot.val();
         return data || { porteiros: [], auxiliares: [], som: [], brigadista: [] };
     } catch (error) {
         console.error('Erro ao carregar membros:', error);
@@ -190,23 +202,14 @@ async function saveSchedulesToDb(schedules) {
     }
 }
 
-// Load schedules from database (with robust recovery fallback)
+// Load schedules from database (isolated per user)
 async function loadSchedulesFromDb() {
     const path = getDataPath();
     if (!path) return [];
 
     try {
-        let snapshot = await database.ref(`${path}/schedules`).once('value');
-        let data = snapshot.val();
-
-        if (isEmptyList(data)) {
-            const rootSnapshot = await database.ref('church_data/schedules').once('value');
-            const rootData = rootSnapshot.val();
-            if (!isEmptyList(rootData)) {
-                data = rootData;
-                await database.ref(`${path}/schedules`).set(data);
-            }
-        }
+        const snapshot = await database.ref(`${path}/schedules`).once('value');
+        const data = snapshot.val();
         return data || [];
     } catch (error) {
         console.error('Erro ao carregar escalas:', error);
@@ -228,23 +231,14 @@ async function saveSomSchedulesToDb(schedules) {
     }
 }
 
-// Load SOM schedules from database (with robust recovery fallback)
+// Load SOM schedules from database (isolated per user)
 async function loadSomSchedulesFromDb() {
     const path = getDataPath();
     if (!path) return [];
 
     try {
-        let snapshot = await database.ref(`${path}/som_schedules`).once('value');
-        let data = snapshot.val();
-
-        if (isEmptyList(data)) {
-            const rootSnapshot = await database.ref('church_data/som_schedules').once('value');
-            const rootData = rootSnapshot.val();
-            if (!isEmptyList(rootData)) {
-                data = rootData;
-                await database.ref(`${path}/som_schedules`).set(data);
-            }
-        }
+        const snapshot = await database.ref(`${path}/som_schedules`).once('value');
+        const data = snapshot.val();
         return data || [];
     } catch (error) {
         console.error('Erro ao carregar escalas de som:', error);
@@ -266,23 +260,14 @@ async function saveBrigadistaSchedulesToDb(schedules) {
     }
 }
 
-// Load BRIGADISTA schedules from database (with robust recovery fallback)
+// Load BRIGADISTA schedules from database (isolated per user)
 async function loadBrigadistaSchedulesFromDb() {
     const path = getDataPath();
     if (!path) return [];
 
     try {
-        let snapshot = await database.ref(`${path}/brigadista_schedules`).once('value');
-        let data = snapshot.val();
-
-        if (isEmptyList(data)) {
-            const rootSnapshot = await database.ref('church_data/brigadista_schedules').once('value');
-            const rootData = rootSnapshot.val();
-            if (!isEmptyList(rootData)) {
-                data = rootData;
-                await database.ref(`${path}/brigadista_schedules`).set(data);
-            }
-        }
+        const snapshot = await database.ref(`${path}/brigadista_schedules`).once('value');
+        const data = snapshot.val();
         return data || [];
     } catch (error) {
         console.error('Erro ao carregar escalas de brigadista:', error);
@@ -304,23 +289,14 @@ async function saveChurchInfoToDb(info) {
     }
 }
 
-// Load Church Info from database (with robust recovery fallback)
+// Load Church Info from database (isolated per user)
 async function loadChurchInfoFromDb() {
     const path = getDataPath();
     if (!path) return null;
 
     try {
-        let snapshot = await database.ref(`${path}/info`).once('value');
-        let data = snapshot.val();
-
-        if (!data || !data.city) {
-            const rootSnapshot = await database.ref('church_data/info').once('value');
-            const rootData = rootSnapshot.val();
-            if (rootData) {
-                data = rootData;
-                await database.ref(`${path}/info`).set(data);
-            }
-        }
+        const snapshot = await database.ref(`${path}/info`).once('value');
+        const data = snapshot.val();
         return data || null;
     } catch (error) {
         console.error('Erro ao carregar informações da igreja:', error);
@@ -403,6 +379,8 @@ window.loadBrigadistaSchedulesFromDb = loadBrigadistaSchedulesFromDb;
 window.saveChurchInfoToDb = saveChurchInfoToDb;
 window.loadChurchInfoFromDb = loadChurchInfoFromDb;
 window.restorePreviousDataFromDb = restorePreviousDataFromDb;
+window.getGlobalAccessCode = getGlobalAccessCode;
+window.saveGlobalAccessCode = saveGlobalAccessCode;
 window.showLoading = showLoading;
 window.hideLoading = hideLoading;
 window.showError = showError;
