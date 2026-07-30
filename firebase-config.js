@@ -237,6 +237,28 @@ async function loadBrigadistaSchedulesFromDb() {
     }
 }
 
+// Save Church Info to database
+async function saveChurchInfoToDb(info) {
+    try {
+        await database.ref('church_data/info').set(info);
+        return true;
+    } catch (error) {
+        console.error('Erro ao salvar informações da igreja:', error);
+        return false;
+    }
+}
+
+// Load Church Info from database
+async function loadChurchInfoFromDb() {
+    try {
+        const snapshot = await database.ref('church_data/info').once('value');
+        return snapshot.val() || null;
+    } catch (error) {
+        console.error('Erro ao carregar informações da igreja:', error);
+        return null;
+    }
+}
+
 // ========================================
 // UI HELPERS
 // ========================================
@@ -287,7 +309,10 @@ window.saveSomSchedulesToDb = saveSomSchedulesToDb;
 window.loadSomSchedulesFromDb = loadSomSchedulesFromDb;
 window.saveBrigadistaSchedulesToDb = saveBrigadistaSchedulesToDb;
 window.loadBrigadistaSchedulesFromDb = loadBrigadistaSchedulesFromDb;
+window.saveChurchInfoToDb = saveChurchInfoToDb;
+window.loadChurchInfoFromDb = loadChurchInfoFromDb;
 window.showLoading = showLoading;
 window.hideLoading = hideLoading;
 window.showError = showError;
 window.hideError = hideError;
+

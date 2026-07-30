@@ -7,12 +7,93 @@
 // DATA MANAGEMENT (now uses Firebase)
 // ========================================
 
-// Church info
-const CHURCH_INFO = {
+// Church info (dynamic from Firebase)
+let CHURCH_INFO = {
     name: 'Congregação Cristã no Brasil',
     city: 'Ituiutaba-MG',
-    neighborhood: 'Novo Tempo II'
+    neighborhood: 'Novo Tempo II',
+    accessCode: 'CCB2026'
 };
+
+// Load Church Info on startup
+loadChurchInfo();
+
+async function loadChurchInfo() {
+    try {
+        const info = await loadChurchInfoFromDb();
+        if (info) {
+            CHURCH_INFO = { ...CHURCH_INFO, ...info };
+        }
+    } catch (e) {
+        console.error('Erro ao carregar informações da igreja:', e);
+    }
+    updateChurchInfoUI();
+}
+
+function updateChurchInfoUI() {
+    const subtitleText = `${CHURCH_INFO.city || ''} | ${CHURCH_INFO.neighborhood || ''}`;
+
+    const loginSubtitle = document.getElementById('login-subtitle');
+    if (loginSubtitle) loginSubtitle.textContent = subtitleText;
+
+    const loginChurchName = document.getElementById('login-church-name');
+    if (loginChurchName) loginChurchName.textContent = CHURCH_INFO.name || 'Congregação Cristã no Brasil';
+
+    const churchInfoEl = document.querySelector('.church-info span');
+    if (churchInfoEl) churchInfoEl.textContent = subtitleText;
+
+    const settingName = document.getElementById('setting-church-name');
+    if (settingName && CHURCH_INFO.name) settingName.value = CHURCH_INFO.name;
+
+    const settingCity = document.getElementById('setting-city');
+    if (settingCity && CHURCH_INFO.city) settingCity.value = CHURCH_INFO.city;
+
+    const settingNeigh = document.getElementById('setting-neighborhood');
+    if (settingNeigh && CHURCH_INFO.neighborhood) settingNeigh.value = CHURCH_INFO.neighborhood;
+
+    const settingCode = document.getElementById('setting-access-code');
+    if (settingCode && CHURCH_INFO.accessCode) settingCode.value = CHURCH_INFO.accessCode;
+}
+
+async function handleSaveChurchSettings(event) {
+    event.preventDefault();
+    const name = document.getElementById('setting-church-name').value.trim();
+    const city = document.getElementById('setting-city').value.trim();
+    const neighborhood = document.getElementById('setting-neighborhood').value.trim();
+    const accessCode = document.getElementById('setting-access-code').value.trim();
+
+    const msgEl = document.getElementById('settings-message');
+    msgEl.style.display = 'none';
+
+    if (!city || !neighborhood || !accessCode) {
+        msgEl.textContent = 'Preencha todos os campos obrigatórios.';
+        msgEl.style.display = 'block';
+        msgEl.style.color = 'var(--danger)';
+        return;
+    }
+
+    const newInfo = { name, city, neighborhood, accessCode };
+    showLoading('Salvando configurações...');
+
+    const success = await saveChurchInfoToDb(newInfo);
+    hideLoading();
+
+    if (success) {
+        CHURCH_INFO = { ...CHURCH_INFO, ...newInfo };
+        updateChurchInfoUI();
+        msgEl.textContent = '✅ Configurações salvas com sucesso!';
+        msgEl.style.display = 'block';
+        msgEl.style.color = '#15803d';
+        msgEl.style.background = '#f0fdf4';
+        msgEl.style.borderColor = '#bbf7d0';
+    } else {
+        msgEl.textContent = 'Erro ao salvar configurações no banco de dados.';
+        msgEl.style.display = 'block';
+        msgEl.style.color = 'var(--danger)';
+        msgEl.style.background = '#fef2f2';
+        msgEl.style.borderColor = '#fecaca';
+    }
+}
 
 // Month names in Portuguese
 const MONTH_NAMES = [
@@ -40,16 +121,18 @@ function showLoginForm(type) {
     tabs.forEach(tab => tab.classList.remove('active'));
 
     if (type === 'login') {
-        loginForm.style.display = 'flex';
-        registerForm.style.display = 'none';
-        tabs[0].classList.add('active');
+        if (loginForm) loginForm.style.display = 'flex';
+        if (registerForm) registerForm.style.display = 'none';
+        if (tabs[0]) tabs[0].classList.add('active');
     } else {
-        loginForm.style.display = 'none';
-        registerForm.style.display = 'flex';
-        tabs[1].classList.add('active');
+        if (loginForm) loginForm.style.display = 'none';
+        if (registerForm) registerForm.style.display = 'flex';
+        if (tabs[1]) tabs[1].classList.add('active');
     }
 
     hideError();
+    const regErr = document.getElementById('register-error');
+    if (regErr) regErr.style.display = 'none';
 }
 
 async function handleLogin(event) {
@@ -72,18 +155,35 @@ async function handleRegister(event) {
     const email = document.getElementById('register-email').value;
     const password = document.getElementById('register-password').value;
     const confirm = document.getElementById('register-confirm').value;
+    const accessCode = document.getElementById('register-access-code').value.trim();
+
+    const errorEl = document.getElementById('register-error');
+    if (errorEl) errorEl.style.display = 'none';
 
     if (password !== confirm) {
-        document.getElementById('register-error').textContent = 'As senhas não coincidem.';
-        document.getElementById('register-error').style.display = 'block';
+        if (errorEl) {
+            errorEl.textContent = 'As senhas não coincidem.';
+            errorEl.style.display = 'block';
+        }
+        return;
+    }
+
+    const requiredCode = (CHURCH_INFO.accessCode || 'CCB2026').trim();
+    if (accessCode !== requiredCode) {
+        if (errorEl) {
+            errorEl.textContent = '🔑 Código de acesso da igreja incorreto. Solicite o código ao responsável.';
+            errorEl.style.display = 'block';
+        }
         return;
     }
 
     const result = await registerUser(email, password);
 
     if (!result.success) {
-        document.getElementById('register-error').textContent = result.error;
-        document.getElementById('register-error').style.display = 'block';
+        if (errorEl) {
+            errorEl.textContent = result.error;
+            errorEl.style.display = 'block';
+        }
     }
 }
 
@@ -99,6 +199,8 @@ async function handleLogout() {
 
 async function initApp() {
     showLoading('Carregando dados...');
+
+    await loadChurchInfo();
 
     setupTabNavigation();
     setupMemberForm();
@@ -124,6 +226,7 @@ async function initApp() {
 
 async function loadDataFromFirebase() {
     try {
+        await loadChurchInfo();
         membersCache = await loadMembersFromDb();
         schedulesCache = await loadSchedulesFromDb();
         somSchedulesCache = await loadSomSchedulesFromDb();
