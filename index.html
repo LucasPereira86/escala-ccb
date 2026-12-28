@@ -9,7 +9,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="styles.css?v=2.2.0">
+    <link rel="stylesheet" href="styles.css?v=2.3.0">
 </head>
 <body>
     <div id="loading-screen" class="center-screen" role="status">
@@ -141,7 +141,7 @@
                 <ul id="saved-list" class="saved"></ul>
 
                 <div id="save-bar" class="save-bar" hidden>
-                    <p><strong>Mudanças não salvas</strong> <span id="save-detail"></span></p>
+                    <p><strong id="save-title"></strong> <span id="save-detail"></span></p>
                     <div class="actions">
                         <button type="button" id="discard" class="btn">Descartar</button>
                         <button type="button" id="schedule-save" class="btn primary">Salvar escala</button>
@@ -163,6 +163,7 @@
 
             <section id="ajustes" hidden>
                 <h1>Ajustes</h1>
+                <p id="welcome" class="form-notice welcome" hidden>Comece por aqui: preencha os dados da sua comum e confira os dias de culto. Depois, cadastre os membros.</p>
                 <form id="info-form" class="settings">
                     <h2>Congregação</h2>
                     <p class="muted">Aparece no topo do site e no cabeçalho dos PDFs.</p>
@@ -170,6 +171,14 @@
                     <label>Cidade e estado <input type="text" id="setting-city" required></label>
                     <label>Bairro ou nome da comum <input type="text" id="setting-neighborhood" required></label>
                     <button class="btn primary">Salvar dados</button>
+                </form>
+                <form id="service-form" class="settings wide">
+                    <h2>Dias de culto</h2>
+                    <p class="muted">As escalas são montadas com estes dias. Em um culto novo, todos começam podendo servir; ajuste em Membros.</p>
+                    <ul id="service-rows" class="service-rows"></ul>
+                    <button type="button" id="service-add" class="link">Adicionar culto</button>
+                    <p id="service-error" class="form-error" role="alert"></p>
+                    <button class="btn primary">Salvar dias de culto</button>
                 </form>
                 <div id="admin-settings" hidden>
                     <form id="code-form" class="settings">
@@ -194,10 +203,8 @@
             <label>Nome <input type="text" id="member-name" autocomplete="off" required></label>
             <label>Função <select id="member-list"></select></label>
             <fieldset>
-                <legend>Dias em que pode servir</legend>
-                <label class="check"><input type="checkbox" id="avail-wednesday"> Quarta-feira</label>
-                <label class="check"><input type="checkbox" id="avail-sunday_morning"> Domingo de manhã</label>
-                <label class="check"><input type="checkbox" id="avail-sunday_night"> Domingo à noite</label>
+                <legend>Cultos em que pode servir</legend>
+                <div id="availability"></div>
             </fieldset>
             <fieldset>
                 <legend>Datas em que não pode servir</legend>
@@ -251,9 +258,9 @@
     <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.31/jspdf.plugin.autotable.min.js"></script>
-    <script src="firebase-config.js?v=2.2.0"></script>
-    <script src="scheduler.js?v=2.2.0"></script>
-    <script src="pdf.js?v=2.2.0"></script>
-    <script src="app.js?v=2.2.0"></script>
+    <script src="firebase-config.js?v=2.3.0"></script>
+    <script src="scheduler.js?v=2.3.0"></script>
+    <script src="pdf.js?v=2.3.0"></script>
+    <script src="app.js?v=2.3.0"></script>
 </body>
 </html>

@@ -5,7 +5,14 @@ const MONTH_NAMES = [
     'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'
 ];
 const DAY_NAMES = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
-const PERIODS = { wednesday: 'Quarta', sunday_morning: 'Domingo de manhã', sunday_night: 'Domingo à noite' };
+const TURNS = { 'Manhã': 'de manhã', 'Tarde': 'à tarde', 'Noite': 'à noite' };
+
+// Dias de culto de quem ainda não escolheu os seus em Ajustes
+const DEFAULT_SERVICE_DAYS = [
+    { weekday: 3, turn: 'Noite', youth: false },
+    { weekday: 0, turn: 'Manhã', youth: true },
+    { weekday: 0, turn: 'Noite', youth: false }
+];
 
 // Listas de membros, com os mesmos nomes usados no banco
 const LISTS = {
@@ -21,9 +28,9 @@ const PINK = [199, 21, 133];
 const PURPLE = [75, 0, 130];
 const LIGHT_PINK = [255, 240, 245];
 
-const splitTables = (fields, nightTitle, fill) => [
-    { title: nightTitle, fields, fill, filter: s => !isMorning(s) },
-    { title: 'DOMINGO MANHÃ (Jovens/Crianças)', fields, fill, filter: s => isMorning(s), hideType: true }
+const splitTables = (fields, word, fill) => [
+    { title: regularTitle(word), fields, fill, filter: s => !isYouth(s) },
+    { title: youthTitle, fields, fill, filter: isYouth, hideSingleType: true }
 ];
 
 // Tipos de escala. `key`, `field` e `prefix` são o formato salvo no banco: não mudar.
@@ -40,12 +47,12 @@ const SCHEDULES = [
             {
                 label: 'PDF dos irmãos', title: 'Escala dos Irmãos (Porteiros)', file: 'Escala_Porteiros',
                 orientation: 'portrait', color: BLUE,
-                tables: splitTables(['porteiroPrincipal', 'porteiroLateral'], 'CULTOS REGULARES (Quarta e Domingo Noite)')
+                tables: splitTables(['porteiroPrincipal', 'porteiroLateral'], 'REGULARES')
             },
             {
                 label: 'PDF das irmãs', title: 'Escala das Irmãs (Auxiliares da Porta)', file: 'Escala_Auxiliares',
                 orientation: 'portrait', color: PINK,
-                tables: splitTables(['auxiliarPrincipal', 'auxiliarLateral'], 'CULTOS REGULARES (Quarta e Domingo Noite)', LIGHT_PINK)
+                tables: splitTables(['auxiliarPrincipal', 'auxiliarLateral'], 'REGULARES', LIGHT_PINK)
             }
         ]
     },
@@ -55,7 +62,7 @@ const SCHEDULES = [
         pdfs: [{
             label: 'PDF', title: 'Escala de Operadores de Som', file: 'Escala_Som_CCB',
             orientation: 'landscape', color: PURPLE,
-            tables: splitTables(['operadorSom'], 'CULTOS NOTURNOS (Quarta e Domingo Noite)')
+            tables: splitTables(['operadorSom'], 'NOTURNOS')
         }]
     },
     {
@@ -81,13 +88,14 @@ const DEFAULT_INFO = {
     neighborhood: 'Novo Tempo II'
 };
 
-let state = null;        // { info, members, schedules, som_schedules, brigadista_schedules }
+let state = null;        // { info, service_days, members, schedules, som_schedules, brigadista_schedules }
 let isAdmin = false;
 let accessCode = '';
-let form = null;         // escala aberta: { def, month, year, services: [{campo: nome}], dirty, manual }
+let form = null;         // escala aberta: { def, month, year, days, services: [{campo: nome}], dirty, outdated, manual }
 let marked = '';          // nome destacado na escala
 let picking = null;      // vaga aberta na janela de escolha: { index, slot }
 let editing = null;      // membro aberto na janela: { list, member } ou null para um novo
+let draftServices = [];  // dias de culto em edição nos Ajustes
 let draftDates = [];     // períodos indisponíveis na janela do membro
 
 // ---------- Auxiliares ----------
@@ -164,11 +172,19 @@ auth.onAuthStateChanged(user => {
     currentUser = user;
     state = null;
     form = null;
-    if (user) openApp();
-    else showScreen('login');
+    if (user) {
+        openApp();
+    } else {
+        // Não deixa a senha no campo depois de sair
+        $('form-entrar').reset();
+        $('form-criar').reset();
+        renderEntry();
+        showScreen('login');
+    }
 });
 
 async function openApp() {
+    let isNew;
     showScreen('loading');
     $('loading-text').textContent = 'Carregando';
     $('loading-retry').hidden = true;
@@ -178,7 +194,14 @@ async function openApp() {
         accessCode = isAdmin ? await getGlobalAccessCode() : '';
 
         const { accessCode: _old, ...info } = data.info || {};
-        state = { info: { ...DEFAULT_INFO, ...info }, members: { ...data.members } };
+        const serviceDays = toList(data.service_days);
+        state = {
+            info: { ...DEFAULT_INFO, ...info },
+            service_days: serviceDays.length ? serviceDays : DEFAULT_SERVICE_DAYS,
+            members: { ...data.members }
+        };
+        isNew = !data.info && !data.members;
+        if (isNew) state.info.city = state.info.neighborhood = '';
         Object.keys(LISTS).forEach(list => { state.members[list] = toList(state.members[list]); });
         SCHEDULES.forEach(def => { state[def.key] = toList(data[def.key]); });
     } catch (error) {
@@ -189,10 +212,13 @@ async function openApp() {
     }
     const today = new Date();
     openSchedule('porta', today.getMonth(), today.getFullYear());
+    rememberServiceDays();
     renderInfo();
+    renderServiceDays();
     renderMembers();
     renderHome();
-    await switchTab('inicio');
+    $('welcome').hidden = !isNew;
+    await switchTab(isNew ? 'ajustes' : 'inicio');
     showScreen('app');
 }
 
@@ -207,18 +233,45 @@ function showLoginForm(name) {
 
 // Os cultos têm dia fixo, então dá para mostrar os próximos antes do login
 function renderEntry() {
+    // Antes do login não dá para saber de qual comum é a pessoa. Só mostra os
+    // cultos se alguém já entrou neste aparelho; senão, mostra a data de hoje.
+    const known = readServiceDays();
     const days = [];
-    nextServices(7).forEach(s => {
-        const last = days[days.length - 1];
-        if (last && last.date.getTime() === s.date.getTime()) last.times = 'Manhã e noite';
-        else days.push({ date: s.date, times: s.period === 'sunday_morning' ? 'Manhã' : 'Noite' });
-    });
-    $('entry-services').innerHTML = days.slice(0, 4).map(({ date, times }) => `
+    if (known) {
+        nextServices(12, known).forEach(s => {
+            const last = days[days.length - 1];
+            if (last && last.date.getTime() === s.date.getTime()) last.turns.push(s.turn.toLowerCase());
+            else days.push({ date: s.date, turns: [s.turn] });
+        });
+    } else {
+        days.push({ date: new Date(), turns: [] });
+    }
+    $('entry-title').textContent = known ? 'Próximos cultos' : 'Hoje';
+    $('entry-services').innerHTML = days.slice(0, 4).map(({ date, turns }) => `
         <li>
             <span class="day">${pad(date.getDate())}</span>
             <span><strong>${DAY_NAMES[date.getDay()]}</strong>${MONTH_NAMES[date.getMonth()]}</span>
-            <span class="times">${times}</span>
+            <span class="times">${joinWords(turns)}</span>
         </li>`).join('');
+}
+
+const DEVICE_KEY = 'escala-ccb-dias-de-culto';
+
+function rememberServiceDays() {
+    try {
+        localStorage.setItem(DEVICE_KEY, JSON.stringify(state.service_days));
+    } catch (error) {
+        console.warn('Não foi possível lembrar os dias de culto neste aparelho:', error);
+    }
+}
+
+function readServiceDays() {
+    try {
+        const days = JSON.parse(localStorage.getItem(DEVICE_KEY));
+        return Array.isArray(days) && days.length ? days : null;
+    } catch (error) {
+        return null;
+    }
 }
 
 function togglePassword(button) {
@@ -288,21 +341,70 @@ async function switchTab(name) {
 
 // ---------- Início ----------
 
-function getServiceDays(month, year) {
+// Identifica o culto pelo dia da semana e turno. Os três primeiros nomes já
+// estão gravados no cadastro dos membros.
+function serviceKey({ weekday, turn }) {
+    const key = `${weekday}-${turn}`;
+    return { '3-Noite': 'wednesday', '0-Manhã': 'sunday_morning', '0-Noite': 'sunday_night' }[key] || `d${key}`;
+}
+
+const serviceName = ({ weekday, turn }) => `${DAY_NAMES[weekday]} ${TURNS[turn]}`;
+
+const makeService = (date, { weekday, turn, youth }) => ({
+    date, turn,
+    period: serviceKey({ weekday, turn }),
+    name: serviceName({ weekday, turn }),
+    type: `${DAY_NAMES[weekday]} - ${turn}${youth ? ' (Jovens/Crianças)' : ''}`,
+    short: turn + (youth ? ', jovens e crianças' : '')
+});
+
+// Um culto novo ainda não está no cadastro dos membros: até alguém desmarcar, todos podem
+const canServe = (member, key) => !!member.availability && member.availability[key] !== false;
+
+const sortServices = list => [...list].sort((a, b) =>
+    a.date - b.date || Object.keys(TURNS).indexOf(a.turn) - Object.keys(TURNS).indexOf(b.turn));
+
+function getServiceDays(month, year, serviceDays = state.service_days) {
     const services = [];
     const days = new Date(year, month + 1, 0).getDate();
     for (let day = 1; day <= days; day++) {
         const date = new Date(year, month, day);
-        if (date.getDay() === 3) {
-            services.push({ date, period: 'wednesday', type: 'Quarta - Noite', short: 'Noite' });
-        }
-        if (date.getDay() === 0) {
-            services.push({ date, period: 'sunday_morning', type: 'Domingo - Manhã (Jovens/Crianças)', short: 'Manhã, jovens e crianças' });
-            services.push({ date, period: 'sunday_night', type: 'Domingo - Noite', short: 'Noite' });
-        }
+        serviceDays.filter(d => d.weekday === date.getDay())
+            .forEach(d => services.push(makeService(date, d)));
     }
-    return services.map((s, index) => ({ ...s, index }));
+    return sortServices(services);
 }
+
+// Lê um culto salvo: { date: "03/01/2027 (Domingo)", type: "Domingo - Noite" }
+function parseSavedService(saved) {
+    const date = /^(\d+)\/(\d+)\/(\d+)/.exec(saved.date);
+    const type = /^(\S+) - (Manhã|Tarde|Noite)/.exec(saved.type);
+    return makeService(new Date(date[3], date[2] - 1, date[1]),
+        { weekday: DAY_NAMES.indexOf(type[1]), turn: type[2], youth: isYouth(saved) });
+}
+
+const sameService = (a, b) => a.date.getTime() === b.date.getTime() && a.period === b.period;
+
+// Cultos de uma escala. O que já passou fica como foi salvo; de hoje em diante
+// valem os dias de culto dos Ajustes. `outdated` avisa que os dois diferem.
+function getScheduleDays(def, month, year) {
+    const configured = getServiceDays(month, year);
+    const schedule = getSchedule(def, month, year);
+    if (!schedule) return { days: configured, outdated: false };
+    const today = new Date().setHours(0, 0, 0, 0);
+    const saved = toList(schedule.services).map(parseSavedService);
+    const past = saved.filter(s => s.date < today);
+    const future = configured.filter(s => s.date >= today);
+    const savedFuture = saved.filter(s => s.date >= today);
+    return {
+        days: sortServices([...past, ...future]),
+        outdated: future.length !== savedFuture.length ||
+            future.some(s => !savedFuture.some(x => sameService(s, x) && s.type === x.type))
+    };
+}
+
+const joinWords = words => words.length < 2 ? words.join('')
+    : `${words.slice(0, -1).join(', ')} e ${words[words.length - 1]}`;
 
 const formatDate = date =>
     `${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()} (${DAY_NAMES[date.getDay()]})`;
@@ -312,20 +414,18 @@ const dayCell = date => `
     <span class="weekday">${DAY_NAMES[date.getDay()]}</span>`;
 
 // Dados salvos de um culto, ou null se o mês não tem escala
-function savedService(def, date, index) {
-    const month = date.getMonth();
-    const year = date.getFullYear();
-    const saved = getSchedule(def, month, year);
-    return saved ? toList(saved.services).find(s => s.serviceId === `${def.prefix}${year}-${month}-${index}`) || null : null;
+function savedService(def, service) {
+    const schedule = getSchedule(def, service.date.getMonth(), service.date.getFullYear());
+    return schedule ? toList(schedule.services).find(s => sameService(parseSavedService(s), service)) || null : null;
 }
 
-function nextServices(count) {
+function nextServices(count, serviceDays) {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     const next = new Date(today.getFullYear(), today.getMonth() + 1, 1);
     return [
-        ...getServiceDays(today.getMonth(), today.getFullYear()),
-        ...getServiceDays(next.getMonth(), next.getFullYear())
+        ...getServiceDays(today.getMonth(), today.getFullYear(), serviceDays),
+        ...getServiceDays(next.getMonth(), next.getFullYear(), serviceDays)
     ].filter(s => s.date >= today).slice(0, count);
 }
 
@@ -333,7 +433,7 @@ function renderHome() {
     const services = nextServices(6);
     const [first, ...rest] = services;
     const namesFor = (def, service) => {
-        const saved = savedService(def, service.date, service.index);
+        const saved = savedService(def, service);
         return saved ? def.slots.map(s => saved[s.field]).filter(Boolean) : [];
     };
 
@@ -384,9 +484,11 @@ function memberNotes(member) {
     const today = isoDate(new Date());
     const partner = getPartner(member);
     const notes = [];
-    const days = Object.keys(PERIODS).filter(p => member.availability && member.availability[p]);
-    if (days.length === 0) notes.push('Sem dia marcado para servir');
-    else if (days.length < 3) notes.push(`Só ${days.map(p => PERIODS[p].toLowerCase()).join(' e ')}`);
+    const can = state.service_days.filter(d => canServe(member, serviceKey(d)));
+    const cannot = state.service_days.filter(d => !can.includes(d));
+    const names = list => joinWords(list.map(d => serviceName(d).toLowerCase()));
+    if (!can.length) notes.push('Sem dia marcado para servir');
+    else if (cannot.length) notes.push(can.length < cannot.length ? `Só ${names(can)}` : `Não serve ${names(cannot)}`);
     if (partner) notes.push(`Serve com ${partner.name}`);
     if (member.oncePerMonth) notes.push('1 vez por mês');
     toList(member.unavailable).filter(p => p.to >= today)
@@ -424,12 +526,13 @@ function renderMembers() {
 function openMemberDialog(list, id) {
     const member = id ? state.members[list].find(m => sameId(m.id, id)) : null;
     editing = member ? { list, member } : null;
-    const availability = member ? member.availability || {} : { wednesday: true, sunday_morning: true, sunday_night: true };
 
     $('member-title').textContent = member ? 'Editar membro' : 'Adicionar membro';
     $('member-name').value = member ? member.name : '';
     $('member-list').value = list || $('member-filter').value || 'porteiros';
-    Object.keys(PERIODS).forEach(p => { $(`avail-${p}`).checked = !!availability[p]; });
+    $('availability').innerHTML = state.service_days.map(d => `
+        <label class="check"><input type="checkbox" value="${serviceKey(d)}"
+            ${!member || canServe(member, serviceKey(d)) ? 'checked' : ''}> ${serviceName(d)}</label>`).join('');
     $('member-once').checked = !!(member && member.oncePerMonth);
     $('member-remove').hidden = !member;
     $('member-error').textContent = '';
@@ -507,8 +610,9 @@ async function saveMember(event) {
     }
 
     const members = copyMembers();
-    const availability = {};
-    Object.keys(PERIODS).forEach(p => { availability[p] = $(`avail-${p}`).checked; });
+    // Mantém a resposta sobre cultos que saíram dos Ajustes, caso voltem
+    const availability = { ...(editing && editing.member.availability) };
+    $('availability').querySelectorAll('input').forEach(box => { availability[box.value] = box.checked; });
     const member = {
         ...(editing ? editing.member : {}),
         id, name, availability,
@@ -552,11 +656,12 @@ async function canLeaveForm() {
 
 function openSchedule(id, month, year) {
     const def = getDef(id);
-    const services = getServiceDays(month, year).map(service => {
-        const saved = savedService(def, service.date, service.index) || {};
+    const { days, outdated } = getScheduleDays(def, month, year);
+    const services = days.map(service => {
+        const saved = savedService(def, service) || {};
         return Object.fromEntries(def.slots.map(s => [s.field, saved[s.field] || '']));
     });
-    form = { def, month, year, services, dirty: false, manual: false };
+    form = { def, month, year, days, services, dirty: false, outdated, manual: false };
     marked = '';
     renderSheet();
 }
@@ -588,8 +693,8 @@ function partnerInSchedule(def, slot, member) {
 
 // Por que esta pessoa não deveria ficar nesta vaga. Lista vazia: está livre.
 function findImpediments(name, slot, index) {
-    const { def, services, month, year } = form;
-    const service = getServiceDays(month, year)[index];
+    const { def, services, days } = form;
+    const service = days[index];
     const member = state.members[slot.list].find(m => m.name === name);
     const reasons = [];
     if (def.slots.some(s => s !== slot && normalizeName(services[index][s.field]) === normalizeName(name))) {
@@ -597,9 +702,7 @@ function findImpediments(name, slot, index) {
     }
     if (member) {
         if (isUnavailable(member, service.date)) reasons.push('Não pode nesta data');
-        else if (!member.availability || !member.availability[service.period]) {
-            reasons.push(`Não serve ${{ wednesday: 'na quarta', sunday_morning: 'domingo de manhã', sunday_night: 'domingo à noite' }[service.period]}`);
-        }
+        else if (!canServe(member, service.period)) reasons.push(`Não serve ${service.name.toLowerCase()}`);
         if (member.oncePerMonth && services.some((s, i) => i !== index &&
             def.slots.some(x => x.list === slot.list && s[x.field] === name))) reasons.push('Só serve 1 vez por mês');
     }
@@ -622,7 +725,7 @@ function findSlotProblems(slot, index) {
 }
 
 function renderSheet() {
-    const { def, month, year, services, dirty } = form;
+    const { def, month, year, days, services, dirty } = form;
     const saved = getSchedule(def, month, year);
     const names = services.flatMap(s => Object.values(s));
     const blank = !saved && !form.manual && !names.some(Boolean);
@@ -630,7 +733,7 @@ function renderSheet() {
     document.querySelectorAll('#schedule-types button').forEach(b =>
         b.setAttribute('aria-pressed', b.dataset.id === def.id));
     $('sheet-title').textContent = `${MONTH_NAMES[month]} ${year}`;
-    $('sheet-status').textContent = saved && !dirty ? 'Salva' : '';
+    $('sheet-status').textContent = saved && !dirty && !form.outdated ? 'Salva' : '';
     $('sheet-empty').hidden = !blank;
     $('workspace').hidden = $('sheet-actions').hidden = blank;
     $('pdf-buttons').innerHTML = def.pdfs.map((p, i) =>
@@ -650,7 +753,6 @@ function renderSheet() {
     }
 
     let problemCount = 0;
-    const days = getServiceDays(month, year);
     $('sheet-head').innerHTML = '<th scope="col">Dia</th><th scope="col">Culto</th>' +
         def.slots.map(s => `<th scope="col">${s.label}</th>`).join('');
     $('sheet-body').innerHTML = days.map((service, i) => {
@@ -692,8 +794,11 @@ function renderTally() {
 }
 
 function updateSaveBar(empty, problems) {
-    $('save-bar').hidden = !form.dirty;
-    document.body.classList.toggle('dirty', form.dirty);
+    const show = form.dirty || form.outdated;
+    $('save-bar').hidden = !show;
+    $('discard').hidden = !form.dirty;
+    $('save-title').textContent = form.dirty ? 'Mudanças não salvas' : 'Os dias de culto mudaram. Confira e salve.';
+    document.body.classList.toggle('dirty', show);
     const parts = [];
     if (empty) parts.push(`${empty} ${empty === 1 ? 'vaga vazia' : 'vagas vazias'}`);
     if (problems) parts.push(`${problems} ${problems === 1 ? 'nome para conferir' : 'nomes para conferir'}`);
@@ -703,9 +808,9 @@ function updateSaveBar(empty, problems) {
 // ---------- Escolha de quem serve ----------
 
 function openPicker(index, field) {
-    const { def, services, month, year } = form;
+    const { def, services, days, month } = form;
     const slot = def.slots.find(s => s.field === field);
-    const service = getServiceDays(month, year)[index];
+    const service = days[index];
     const current = services[index][field];
     const counts = countNames(def, slot.list, services);
     picking = { index, slot };
@@ -768,13 +873,10 @@ function renderSaved() {
 function getBusyNames(def, date) {
     if (!def.conflictsWith) return new Set();
     const other = getDef(def.conflictsWith);
-    const names = getServiceDays(date.getMonth(), date.getFullYear())
-        .filter(s => s.date.getTime() === date.getTime())
-        .flatMap(s => {
-            const saved = savedService(other, s.date, s.index);
-            return saved ? other.slots.map(slot => normalizeName(saved[slot.field])).filter(Boolean) : [];
-        });
-    return new Set(names);
+    const schedule = getSchedule(other, date.getMonth(), date.getFullYear());
+    return new Set(toList(schedule && schedule.services)
+        .filter(s => s.date === formatDate(date))
+        .flatMap(s => other.slots.map(slot => normalizeName(s[slot.field])).filter(Boolean)));
 }
 
 async function autoFill() {
@@ -786,7 +888,7 @@ async function autoFill() {
 
     const previous = month === 0 ? getSchedule(def, 11, year - 1) : getSchedule(def, month - 1, year);
     form.services = Scheduler.generate({
-        services: getServiceDays(month, year),
+        services: form.days,
         slots: def.slots,
         members,
         previousNames: previous ? toList(previous.services).flatMap(s => def.slots.map(x => s[x.field]).filter(Boolean)) : [],
@@ -802,15 +904,15 @@ async function autoFill() {
 }
 
 function findProblems() {
-    const { def, month, year, services } = form;
-    return getServiceDays(month, year).flatMap((service, i) => def.slots.flatMap(slot =>
+    const { def, month, days, services } = form;
+    return days.flatMap((service, i) => def.slots.flatMap(slot =>
         findSlotProblems(slot, i).map(problem =>
             `${pad(service.date.getDate())}/${pad(month + 1)}, ${services[i][slot.field]}: ${problem.toLowerCase().replace(/^falta .*/, () => problem)}`)))
         .filter((line, i, all) => all.indexOf(line) === i);
 }
 
 async function saveSchedule(button) {
-    const { def, month, year, services } = form;
+    const { def, month, year, days, services } = form;
     const problems = findProblems();
     if (problems.length) {
         const extra = problems.length > 8 ? `\ne mais ${problems.length - 8}` : '';
@@ -819,7 +921,7 @@ async function saveSchedule(button) {
     const schedule = {
         id: Date.now(), month, year,
         monthName: MONTH_NAMES[month],
-        services: getServiceDays(month, year).map((service, i) => ({
+        services: days.map((service, i) => ({
             serviceId: `${def.prefix}${year}-${month}-${i}`,
             date: formatDate(service.date),
             type: service.type,
@@ -833,7 +935,7 @@ async function saveSchedule(button) {
         return null;
     }
     state[def.key] = list;
-    form.dirty = false;
+    form.dirty = form.outdated = false;
     renderSheet();
     renderHome();
     renderMembers();
@@ -847,7 +949,7 @@ async function printSchedule(button) {
     if (!form.services.some(s => Object.values(s).some(Boolean))) {
         return toast('Preencha a escala antes de gerar o PDF.', true);
     }
-    const schedule = form.dirty ? await saveSchedule(button) : getSchedule(def, month, year);
+    const schedule = form.dirty || form.outdated ? await saveSchedule(button) : getSchedule(def, month, year);
     if (schedule) openPDF(def, pdf, schedule);
 }
 
@@ -869,7 +971,7 @@ async function deleteSchedule(id) {
 // ---------- Configurações ----------
 
 function renderInfo() {
-    $('church').textContent = `${state.info.neighborhood}, ${state.info.city}`;
+    $('church').textContent = [state.info.neighborhood, state.info.city].filter(Boolean).join(', ');
     $('setting-name').value = state.info.name;
     $('setting-city').value = state.info.city;
     $('setting-neighborhood').value = state.info.neighborhood;
@@ -887,7 +989,62 @@ async function saveInfo(event) {
     if (!await busy(event.submitter, () => saveData('info', info))) return saveFailed();
     state.info = info;
     renderInfo();
+    $('welcome').hidden = true;
     toast('Dados da congregação salvos.');
+}
+
+function renderServiceDays() {
+    draftServices = state.service_days.map(d => ({ ...d }));
+    renderDraftServices();
+}
+
+function renderDraftServices() {
+    const option = (value, label, selected) => `<option value="${value}" ${selected ? 'selected' : ''}>${label}</option>`;
+    $('service-rows').innerHTML = draftServices.map((d, i) => `
+        <li data-index="${i}">
+            <select data-key="weekday" aria-label="Dia da semana do culto ${i + 1}">
+                ${DAY_NAMES.map((name, day) => option(day, name, day === d.weekday)).join('')}
+            </select>
+            <select data-key="turn" aria-label="Turno do culto ${i + 1}">
+                ${Object.keys(TURNS).map(turn => option(turn, turn, turn === d.turn)).join('')}
+            </select>
+            <label class="check"><input type="checkbox" data-key="youth" ${d.youth ? 'checked' : ''}> Jovens e crianças</label>
+            <button type="button" class="link danger-text" data-remove aria-label="Remover ${serviceName(d)}">Remover</button>
+        </li>`).join('');
+    $('service-error').textContent = '';
+}
+
+function editServiceDay(event) {
+    const { key } = event.target.dataset;
+    const service = draftServices[event.target.closest('li').dataset.index];
+    service[key] = key === 'weekday' ? Number(event.target.value) : key === 'youth' ? event.target.checked : event.target.value;
+    $('service-error').textContent = '';
+}
+
+async function saveServiceDays(event) {
+    event.preventDefault();
+    const keys = draftServices.map(serviceKey);
+    const repeated = draftServices.find((d, i) => keys.indexOf(keys[i]) !== i);
+    if (!draftServices.length || repeated) {
+        $('service-error').textContent = repeated
+            ? `${serviceName(repeated)} está repetido.` : 'Deixe pelo menos um dia de culto.';
+        return;
+    }
+    const removed = state.service_days.filter(d => !keys.includes(serviceKey(d)));
+    if (removed.length && !await ask(`Tirar ${joinWords(removed.map(d => serviceName(d).toLowerCase()))}?`,
+        'Nas escalas já montadas, esses cultos somem de hoje em diante quando você salvar a escala de novo. Os que já passaram ficam.', 'Tirar', true)) return;
+
+    const order = Object.keys(TURNS);
+    const serviceDays = [...draftServices].sort((a, b) =>
+        a.weekday - b.weekday || order.indexOf(a.turn) - order.indexOf(b.turn));
+    if (!await busy(event.submitter, () => saveData('service_days', serviceDays))) return saveFailed();
+    state.service_days = serviceDays;
+    rememberServiceDays();
+    renderServiceDays();
+    openSchedule(form.def.id, form.month, form.year);
+    renderMembers();
+    renderHome();
+    toast('Dias de culto salvos.');
 }
 
 async function saveCode(event) {
@@ -925,7 +1082,6 @@ $('ir-entrar').onclick = () => showLoginForm('entrar');
 $('ir-criar').onclick = () => showLoginForm('criar');
 $('forgot').onclick = handleForgot;
 document.querySelectorAll('[data-show]').forEach(b => { b.onclick = () => togglePassword(b); });
-renderEntry();
 $('form-entrar').onsubmit = handleLogin;
 $('form-criar').onsubmit = handleRegister;
 $('loading-retry').onclick = openApp;
@@ -993,6 +1149,18 @@ $('saved-list').onclick = e => {
 };
 
 $('info-form').onsubmit = saveInfo;
+$('service-form').onsubmit = saveServiceDays;
+$('service-rows').onchange = editServiceDay;
+$('service-rows').onclick = e => {
+    if (!('remove' in e.target.dataset)) return;
+    draftServices.splice(e.target.closest('li').dataset.index, 1);
+    renderDraftServices();
+};
+$('service-add').onclick = () => {
+    draftServices.push({ weekday: 3, turn: 'Noite', youth: false });
+    renderDraftServices();
+    $('service-rows').lastElementChild.querySelector('select').focus();
+};
 $('code-form').onsubmit = saveCode;
 $('restore').onclick = handleRestore;
 window.addEventListener('beforeunload', e => { if (form && form.dirty) e.preventDefault(); });

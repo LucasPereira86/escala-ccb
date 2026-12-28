@@ -41,7 +41,7 @@ const Scheduler = {
             const isBusy = m => busy.has(normalizeName(m.name));
 
             const eligible = units.filter(unit => unit.every(m =>
-                m.availability && m.availability[service.period] &&
+                canServe(m, service.period) &&
                 !isUnavailable(m, service.date) &&
                 !(m.oncePerMonth && monthCount.get(m) >= 1) &&
                 (allowConflict || !isBusy(m))));

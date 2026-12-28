@@ -5,7 +5,8 @@ Publicado em <https://lucaspereira86.github.io/escala-ccb/>.
 
 ## Recursos
 
-- Cadastro de membros com dias em que podem servir, datas em que não podem, limite de 1 vez por mês e dupla ou casal
+- Dias de culto configuráveis por congregação, em Ajustes
+- Cadastro de membros com cultos em que podem servir, datas em que não podem, limite de 1 vez por mês e dupla ou casal
 - Preenchimento automático da escala do mês, com ajuste manual
 - PDF para impressão
 - Login por email; cada conta tem os próprios dados

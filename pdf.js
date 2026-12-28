@@ -1,6 +1,23 @@
 /* Impressão das escalas em PDF, no mesmo formato de sempre */
 
-const isMorning = service => service.type.includes('Manhã');
+const isYouth = service => service.type.includes('(Jovens/Crianças)');
+
+// Junta os tipos de culto da tabela: "Quarta e Domingo Noite, Sábado Tarde"
+function describeTypes(rows) {
+    const turns = {};
+    new Set(rows.map(r => r.type)).forEach(type => {
+        const [, day, turn] = /^(\S+) - (Manhã|Tarde|Noite)/.exec(type);
+        (turns[turn] = turns[turn] || new Set()).add(day);
+    });
+    const week = [...DAY_NAMES.slice(1), DAY_NAMES[0]];
+    return Object.entries(turns).map(([turn, days]) => `${joinWords(week.filter(d => days.has(d)))} ${turn}`).join(', ');
+}
+
+// "Noturnos" só vale se não houver culto de dia
+const regularTitle = word => rows =>
+    `CULTOS ${rows.every(r => r.type.includes('- Noite')) ? word : 'REGULARES'} (${describeTypes(rows)})`;
+
+const youthTitle = rows => `${describeTypes(rows).toUpperCase()} (Jovens/Crianças)`;
 
 function openPDF(def, pdf, schedule) {
     if (!window.jspdf) {
@@ -30,14 +47,15 @@ function openPDF(def, pdf, schedule) {
         if (!rows.length || (table.skipEmpty && !rows.some(r => slots.some(s => r[s.field])))) return;
         if (y > height - 50) { doc.addPage(); y = 20; }
 
+        const hideType = table.hideSingleType && new Set(rows.map(r => r.type)).size === 1;
         const color = table.color || pdf.color;
         doc.setTextColor(...color);
         doc.setFont('helvetica', 'bold').setFontSize(12);
-        doc.text(table.title, margin, y);
+        doc.text(typeof table.title === 'function' ? table.title(rows) : table.title, margin, y);
         doc.autoTable({
             startY: y + 5,
-            head: [['Data', ...(table.hideType ? [] : ['Culto']), ...slots.map(s => s.label)]],
-            body: rows.map(r => [r.date, ...(table.hideType ? [] : [r.type]), ...slots.map(s => r[s.field] || '-')]),
+            head: [['Data', ...(hideType ? [] : ['Culto']), ...slots.map(s => s.label)]],
+            body: rows.map(r => [r.date, ...(hideType ? [] : [r.type]), ...slots.map(s => r[s.field] || '-')]),
             theme: 'grid',
             headStyles: { fillColor: color, textColor: [255, 255, 255], fontStyle: 'bold', halign: 'center', fontSize: 9 },
             bodyStyles: { fontSize: 9, halign: 'center', ...(table.fill ? { fillColor: table.fill } : {}) },

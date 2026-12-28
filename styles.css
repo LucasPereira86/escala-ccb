@@ -219,7 +219,12 @@ main > section > h2 { margin: 2.5rem 0 .5rem; }
 .settings { max-width: 30rem; display: grid; gap: 1rem; justify-items: start; }
 .settings label { width: 100%; }
 .settings p { margin-top: -.75rem; }
-#admin-settings .settings { margin-top: 2.5rem; padding-top: 2rem; border-top: 1px solid var(--line-strong); }
+.settings.wide { max-width: 40rem; }
+.settings + .settings, #admin-settings .settings { margin-top: 2.5rem; padding-top: 2rem; border-top: 1px solid var(--line-strong); }
+.welcome { max-width: 40rem; margin-bottom: 1.5rem; }
+.service-rows { width: 100%; }
+.service-rows li { display: grid; grid-template-columns: 1fr 1fr auto auto; gap: .5rem 1rem; align-items: center; padding: .5rem 0; border-bottom: 1px solid var(--line); }
+.service-rows .check { width: auto; }
 
 /* Janelas */
 
@@ -319,6 +324,8 @@ legend { font-weight: 600; }
     .picker { margin: auto 0 0; width: 100%; max-width: none; max-height: 85dvh; border-radius: 10px 10px 0 0; }
     .picker .dialog-actions { padding-bottom: calc(.75rem + env(safe-area-inset-bottom)); }
 
+    .service-rows li { grid-template-columns: 1fr 1fr; }
+    .service-rows .link { justify-self: end; }
     .filters { grid-template-columns: 1fr; }
     .group li button { grid-template-columns: 1fr; gap: 0; }
     .notes:empty, .group .times:empty { display: none; }
