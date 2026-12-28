@@ -1,2615 +1,753 @@
-/* ========================================
-   ESCALA CCB - APPLICATION LOGIC
-   Sistema de Escalas para Porteiros
-   ======================================== */
+/* Escala CCB: membros, escalas e telas */
 
-// ========================================
-// DATA MANAGEMENT (now uses Firebase)
-// ========================================
-
-// Church info (dynamic from Firebase)
-let CHURCH_INFO = {
-    name: 'Congregação Cristã no Brasil',
-    city: 'Ituiutaba-MG',
-    neighborhood: 'Novo Tempo II',
-    accessCode: 'CCB2026'
-};
-
-// Church Info is loaded after login via initApp() -> loadChurchInfo()
-
-async function loadChurchInfo() {
-    try {
-        const info = await loadChurchInfoFromDb();
-        if (info) {
-            CHURCH_INFO = { ...CHURCH_INFO, ...info };
-        }
-    } catch (e) {
-        console.error('Erro ao carregar informações da igreja:', e);
-    }
-    updateChurchInfoUI();
-}
-
-function updateChurchInfoUI() {
-    const subtitleText = `${CHURCH_INFO.city || ''} | ${CHURCH_INFO.neighborhood || ''}`;
-
-    const loginSubtitle = document.getElementById('login-subtitle');
-    if (loginSubtitle) loginSubtitle.textContent = subtitleText;
-
-    const loginChurchName = document.getElementById('login-church-name');
-    if (loginChurchName) loginChurchName.textContent = CHURCH_INFO.name || 'Congregação Cristã no Brasil';
-
-    const churchInfoEl = document.querySelector('.church-info span');
-    if (churchInfoEl) churchInfoEl.textContent = subtitleText;
-
-    const settingName = document.getElementById('setting-church-name');
-    if (settingName && CHURCH_INFO.name) settingName.value = CHURCH_INFO.name;
-
-    const settingCity = document.getElementById('setting-city');
-    if (settingCity && CHURCH_INFO.city) settingCity.value = CHURCH_INFO.city;
-
-    const settingNeigh = document.getElementById('setting-neighborhood');
-    if (settingNeigh && CHURCH_INFO.neighborhood) settingNeigh.value = CHURCH_INFO.neighborhood;
-
-    const settingCode = document.getElementById('setting-access-code');
-    if (settingCode && CHURCH_INFO.accessCode) settingCode.value = CHURCH_INFO.accessCode;
-}
-
-async function handleSaveChurchSettings(event) {
-    event.preventDefault();
-    const name = document.getElementById('setting-church-name').value.trim();
-    const city = document.getElementById('setting-city').value.trim();
-    const neighborhood = document.getElementById('setting-neighborhood').value.trim();
-    const accessCode = document.getElementById('setting-access-code').value.trim();
-
-    const msgEl = document.getElementById('settings-message');
-    msgEl.style.display = 'none';
-
-    if (!city || !neighborhood || !accessCode) {
-        msgEl.textContent = 'Preencha todos os campos obrigatórios.';
-        msgEl.style.display = 'block';
-        msgEl.style.color = 'var(--danger)';
-        return;
-    }
-
-    const newInfo = { name, city, neighborhood, accessCode };
-    showLoading('Salvando configurações...');
-
-    const success = await saveChurchInfoToDb(newInfo);
-    hideLoading();
-
-    if (success) {
-        CHURCH_INFO = { ...CHURCH_INFO, ...newInfo };
-        updateChurchInfoUI();
-        // Also save the access code globally so new registrations use it
-        if (accessCode) {
-            await saveGlobalAccessCode(accessCode);
-        }
-        msgEl.textContent = '✅ Configurações salvas com sucesso!';
-        msgEl.style.display = 'block';
-        msgEl.style.color = '#15803d';
-        msgEl.style.background = '#f0fdf4';
-        msgEl.style.borderColor = '#bbf7d0';
-    } else {
-        msgEl.textContent = 'Erro ao salvar configurações no banco de dados.';
-        msgEl.style.display = 'block';
-        msgEl.style.color = 'var(--danger)';
-        msgEl.style.background = '#fef2f2';
-        msgEl.style.borderColor = '#fecaca';
-    }
-}
-
-async function handleRestorePreviousData() {
-    if (!confirm('Deseja restaurar os membros e escalas cadastrados anteriormente para a sua conta?')) {
-        return;
-    }
-    showLoading('Restaurando dados...');
-    const result = await restorePreviousDataFromDb();
-    hideLoading();
-    if (result.success) {
-        alert('✅ ' + result.message);
-        await loadDataFromFirebase();
-        updateDashboard();
-        updateNextServices();
-    } else {
-        alert('⚠️ ' + result.message);
-    }
-}
-
-// Month names in Portuguese
 const MONTH_NAMES = [
     'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
     'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'
 ];
-
 const DAY_NAMES = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
+const PERIODS = { wednesday: 'Quarta', sunday_morning: 'Domingo de manhã', sunday_night: 'Domingo à noite' };
 
-// Cache for data
-let membersCache = { porteiros: [], auxiliares: [], som: [], brigadista_irmao: [], brigadista_irma: [] };
-let schedulesCache = [];
-let somSchedulesCache = [];
-let brigadistaSchedulesCache = [];
+// Listas de membros, com os mesmos nomes usados no banco
+const LISTS = {
+    porteiros: { title: 'Porteiros', one: 'Porteiro (irmão)' },
+    auxiliares: { title: 'Auxiliares da porta', one: 'Auxiliar da porta (irmã)' },
+    som: { title: 'Operadores de som', one: 'Operador de som (irmão)' },
+    brigadista_irmao: { title: 'Brigadistas (irmãos)', one: 'Brigadista (irmão)' },
+    brigadista_irma: { title: 'Brigadistas (irmãs)', one: 'Brigadista (irmã)' }
+};
 
-// ========================================
-// LOGIN HANDLERS
-// ========================================
+const BLUE = [30, 64, 175];
+const PINK = [199, 21, 133];
+const PURPLE = [75, 0, 130];
+const LIGHT_PINK = [255, 240, 245];
 
-function showLoginForm(type) {
-    const loginForm = document.getElementById('login-form');
-    const registerForm = document.getElementById('register-form');
-    const tabs = document.querySelectorAll('.login-tab');
+const splitTables = (fields, nightTitle, fill) => [
+    { title: nightTitle, fields, fill, filter: s => !isMorning(s) },
+    { title: 'DOMINGO MANHÃ (Jovens/Crianças)', fields, fill, filter: s => isMorning(s), hideType: true }
+];
 
-    tabs.forEach(tab => tab.classList.remove('active'));
-
-    if (type === 'login') {
-        if (loginForm) loginForm.style.display = 'flex';
-        if (registerForm) registerForm.style.display = 'none';
-        if (tabs[0]) tabs[0].classList.add('active');
-    } else {
-        if (loginForm) loginForm.style.display = 'none';
-        if (registerForm) registerForm.style.display = 'flex';
-        if (tabs[1]) tabs[1].classList.add('active');
+// Tipos de escala. `key`, `field` e `prefix` são o formato salvo no banco: não mudar.
+const SCHEDULES = [
+    {
+        id: 'porta', key: 'schedules', prefix: '', title: 'Porteiros e auxiliares', conflictsWith: 'som',
+        slots: [
+            { field: 'porteiroPrincipal', label: 'Porteiro Principal', list: 'porteiros' },
+            { field: 'porteiroLateral', label: 'Porteiro Lateral', list: 'porteiros' },
+            { field: 'auxiliarPrincipal', label: 'Auxiliar Principal', list: 'auxiliares' },
+            { field: 'auxiliarLateral', label: 'Auxiliar Lateral', list: 'auxiliares' }
+        ],
+        pdfs: [
+            {
+                label: 'PDF dos irmãos', title: 'Escala dos Irmãos (Porteiros)', file: 'Escala_Porteiros',
+                orientation: 'portrait', color: BLUE,
+                tables: splitTables(['porteiroPrincipal', 'porteiroLateral'], 'CULTOS REGULARES (Quarta e Domingo Noite)')
+            },
+            {
+                label: 'PDF das irmãs', title: 'Escala das Irmãs (Auxiliares da Porta)', file: 'Escala_Auxiliares',
+                orientation: 'portrait', color: PINK,
+                tables: splitTables(['auxiliarPrincipal', 'auxiliarLateral'], 'CULTOS REGULARES (Quarta e Domingo Noite)', LIGHT_PINK)
+            }
+        ]
+    },
+    {
+        id: 'som', key: 'som_schedules', prefix: 'som-', title: 'Som', conflictsWith: 'porta', allowConflict: true,
+        slots: [{ field: 'operadorSom', label: 'Operador de Som', list: 'som' }],
+        pdfs: [{
+            label: 'PDF', title: 'Escala de Operadores de Som', file: 'Escala_Som_CCB',
+            orientation: 'landscape', color: PURPLE,
+            tables: splitTables(['operadorSom'], 'CULTOS NOTURNOS (Quarta e Domingo Noite)')
+        }]
+    },
+    {
+        id: 'brigadista', key: 'brigadista_schedules', prefix: '', title: 'Brigadistas',
+        slots: [
+            { field: 'brigadistaIrmao', label: 'Brigadista (Irmão)', list: 'brigadista_irmao' },
+            { field: 'brigadistaIrma', label: 'Brigadista (Irmã)', list: 'brigadista_irma' }
+        ],
+        pdfs: [{
+            label: 'PDF', title: 'Escala de Brigadistas', file: 'Escala_Brigadistas_CCB',
+            orientation: 'portrait', color: [220, 53, 69],
+            tables: [
+                { title: 'ESCALA DOS IRMÃOS (Brigadistas)', fields: ['brigadistaIrmao'], color: BLUE, skipEmpty: true },
+                { title: 'ESCALA DAS IRMÃS (Brigadistas)', fields: ['brigadistaIrma'], color: PINK, fill: LIGHT_PINK, skipEmpty: true }
+            ]
+        }]
     }
+];
 
-    hideError();
-    const regErr = document.getElementById('register-error');
-    if (regErr) regErr.style.display = 'none';
+const DEFAULT_INFO = {
+    name: 'Congregação Cristã no Brasil',
+    city: 'Ituiutaba-MG',
+    neighborhood: 'Novo Tempo II'
+};
+
+let state = null;        // { info, members, schedules, som_schedules, brigadista_schedules }
+let isAdmin = false;
+let accessCode = '';
+let form = null;         // escala aberta: { def, month, year, services: [{campo: nome}], dirty }
+let editing = null;      // membro aberto na janela: { list, member } ou null para um novo
+let draftDates = [];     // períodos indisponíveis na janela do membro
+
+// ---------- Auxiliares ----------
+
+const $ = id => document.getElementById(id);
+const normalizeName = name => (name || '').trim().toLowerCase();
+const sameId = (a, b) => String(a) === String(b);
+const byName = (a, b) => a.name.localeCompare(b.name, 'pt-BR');
+const toList = value => value ? Object.values(value).filter(Boolean) : [];
+const pad = n => String(n).padStart(2, '0');
+const isoDate = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const getSchedule = (def, month, year) => state[def.key].find(s => s.month === month && s.year === year);
+const getDef = id => SCHEDULES.find(d => d.id === id);
+
+const esc = text => String(text ?? '').replace(/[&<>"']/g, c =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// Todos os membros, cada um com a lista em que está. O objeto é uma cópia rasa.
+const allMembers = (lists = Object.keys(LISTS)) =>
+    lists.flatMap(list => state.members[list].map(m => ({ ...m, list })));
+
+function isUnavailable(member, date) {
+    const day = isoDate(date);
+    return toList(member.unavailable).some(p => day >= p.from && day <= p.to);
+}
+
+function periodLabel({ from, to }) {
+    const year = new Date().getFullYear();
+    const short = iso => {
+        const [y, m, d] = iso.split('-');
+        return `${d}/${m}${Number(y) === year ? '' : '/' + y}`;
+    };
+    return from === to ? short(from) : `${short(from)} a ${short(to)}`;
+}
+
+let toastTimer;
+function toast(message, isError) {
+    $('toast').textContent = message;
+    $('toast').className = 'toast visible' + (isError ? ' error' : '');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { $('toast').className = 'toast'; }, isError ? 7000 : 4000);
+}
+
+function ask(title, text, action, danger) {
+    $('ask-title').textContent = title;
+    $('ask-text').textContent = text;
+    $('ask-ok').textContent = action;
+    $('ask-ok').className = danger ? 'btn danger' : 'btn primary';
+    const dialog = $('ask-dialog');
+    dialog.returnValue = '';
+    dialog.showModal();
+    return new Promise(resolve =>
+        dialog.addEventListener('close', () => resolve(dialog.returnValue === 'ok'), { once: true }));
+}
+
+async function busy(button, action) {
+    button.disabled = true;
+    try {
+        return await action();
+    } finally {
+        button.disabled = false;
+    }
+}
+
+const saveFailed = () => toast('Não foi possível salvar. Verifique a conexão e tente de novo.', true);
+
+// ---------- Entrada ----------
+
+function showScreen(name) {
+    ['loading', 'login', 'app'].forEach(s => { $(`${s}-screen`).hidden = s !== name; });
+}
+
+auth.onAuthStateChanged(user => {
+    currentUser = user;
+    state = null;
+    form = null;
+    if (user) openApp();
+    else showScreen('login');
+});
+
+async function openApp() {
+    showScreen('loading');
+    $('loading-text').textContent = 'Carregando';
+    $('loading-retry').hidden = true;
+    try {
+        const data = await loadAllData();
+        isAdmin = await checkIsAdmin();
+        accessCode = isAdmin ? await getGlobalAccessCode() : '';
+
+        const { accessCode: _old, ...info } = data.info || {};
+        state = { info: { ...DEFAULT_INFO, ...info }, members: { ...data.members } };
+        Object.keys(LISTS).forEach(list => { state.members[list] = toList(state.members[list]); });
+        SCHEDULES.forEach(def => { state[def.key] = toList(data[def.key]); });
+    } catch (error) {
+        console.error('Erro ao carregar dados:', error);
+        $('loading-text').textContent = 'Não foi possível carregar os dados. Verifique a conexão.';
+        $('loading-retry').hidden = false;
+        return;
+    }
+    const today = new Date();
+    openSchedule('porta', today.getMonth(), today.getFullYear());
+    renderInfo();
+    renderMembers();
+    renderHome();
+    await switchTab('inicio');
+    showScreen('app');
+}
+
+function showLoginForm(name) {
+    ['entrar', 'criar'].forEach(f => {
+        $(`form-${f}`).hidden = f !== name;
+        $(`tab-${f}`).setAttribute('aria-pressed', f === name);
+        $(`erro-${f}`).textContent = '';
+    });
 }
 
 async function handleLogin(event) {
     event.preventDefault();
-
-    const email = document.getElementById('login-email').value;
-    const password = document.getElementById('login-password').value;
-
-    const result = await loginUser(email, password);
-
-    if (!result.success) {
-        document.getElementById('login-error').textContent = result.error;
-        document.getElementById('login-error').style.display = 'block';
-    }
+    $('erro-entrar').textContent = await busy(event.submitter, () => runAuth(() =>
+        auth.signInWithEmailAndPassword($('login-email').value, $('login-password').value)));
 }
 
 async function handleRegister(event) {
     event.preventDefault();
-
-    const email = document.getElementById('register-email').value;
-    const password = document.getElementById('register-password').value;
-    const confirm = document.getElementById('register-confirm').value;
-    const accessCode = document.getElementById('register-access-code').value.trim();
-
-    const errorEl = document.getElementById('register-error');
-    if (errorEl) errorEl.style.display = 'none';
-
-    if (password !== confirm) {
-        if (errorEl) {
-            errorEl.textContent = 'As senhas não coincidem.';
-            errorEl.style.display = 'block';
-        }
+    const error = $('erro-criar');
+    const password = $('register-password').value;
+    if (password !== $('register-confirm').value) {
+        error.textContent = 'As senhas não coincidem.';
         return;
     }
-
-    // Fetch the global access code from Firebase (not per-user)
-    const requiredCode = await getGlobalAccessCode();
-    if (accessCode !== requiredCode.trim()) {
-        if (errorEl) {
-            errorEl.textContent = '🔑 Código de acesso da igreja incorreto. Solicite o código ao responsável.';
-            errorEl.style.display = 'block';
+    await busy(event.submitter, async () => {
+        try {
+            const code = await getGlobalAccessCode();
+            if ($('register-code').value.trim() !== code.trim()) {
+                error.textContent = 'Código de acesso incorreto. Peça o código ao responsável pela escala.';
+                return;
+            }
+        } catch (e) {
+            console.error(e);
+            error.textContent = 'Não foi possível conferir o código. Verifique a conexão.';
+            return;
         }
-        return;
-    }
-
-    const result = await registerUser(email, password);
-
-    if (!result.success) {
-        if (errorEl) {
-            errorEl.textContent = result.error;
-            errorEl.style.display = 'block';
-        }
-    }
+        error.textContent = await runAuth(() =>
+            auth.createUserWithEmailAndPassword($('register-email').value, password));
+    });
 }
 
 async function handleLogout() {
-    if (confirm('Deseja sair da sua conta?')) {
-        await logoutUser();
-    }
+    if (await canLeaveForm()) auth.signOut();
 }
 
-// ========================================
-// INITIALIZATION
-// ========================================
-
-async function initApp() {
-    showLoading('Carregando dados...');
-
-    await loadChurchInfo();
-
-    setupTabNavigation();
-    setupMemberForm();
-    setupYearSelector();
-    setCurrentMonthYear();
-
-    // Setup Som tab
-    setupSomYearSelector();
-    setSomCurrentMonthYear();
-
-    // Setup Brigadista tab
-    setupBrigadistaYearSelector();
-    setBrigadistaCurrentMonthYear();
-
-    // Load data from Firebase
-    await loadDataFromFirebase();
-
-    updateDashboard();
-    updateNextServices();
-
-    hideLoading();
-}
-
-async function loadDataFromFirebase() {
-    try {
-        await loadChurchInfo();
-        membersCache = await loadMembersFromDb();
-        schedulesCache = await loadSchedulesFromDb();
-        somSchedulesCache = await loadSomSchedulesFromDb();
-        brigadistaSchedulesCache = await loadBrigadistaSchedulesFromDb();
-        loadMembers();
-        loadSchedules();
-        loadSomSchedules();
-        loadBrigadistaSchedules();
-    } catch (error) {
-        console.error('Erro ao carregar dados:', error);
-    }
-}
-
-// ========================================
-// TAB NAVIGATION
-// ========================================
-
-function setupTabNavigation() {
-    const tabButtons = document.querySelectorAll('.tab-btn');
-
-    tabButtons.forEach(btn => {
-        btn.addEventListener('click', () => {
-            const tabId = btn.dataset.tab;
-            switchTab(tabId);
-        });
+async function switchTab(name) {
+    if (name !== 'escalas' && !await canLeaveForm()) return;
+    document.querySelectorAll('nav button').forEach(b => {
+        if (b.dataset.tab === name) b.setAttribute('aria-current', 'page');
+        else b.removeAttribute('aria-current');
     });
+    document.querySelectorAll('main > section').forEach(s => { s.hidden = s.id !== name; });
+    window.scrollTo(0, 0);
 }
 
-function switchTab(tabId) {
-    // Update buttons
-    document.querySelectorAll('.tab-btn').forEach(btn => {
-        btn.classList.toggle('active', btn.dataset.tab === tabId);
-    });
-
-    // Update content
-    document.querySelectorAll('.tab-content').forEach(content => {
-        content.classList.toggle('active', content.id === tabId);
-    });
-}
-
-// ========================================
-// MEMBERS MANAGEMENT
-// ========================================
-
-function getMembers() {
-    return membersCache;
-}
-
-async function saveMembers(members) {
-    membersCache = members;
-    await saveMembersToDb(members);
-}
-
-function setupMemberForm() {
-    const form = document.getElementById('member-form');
-    if (form) {
-        form.addEventListener('submit', (e) => {
-            e.preventDefault();
-            addMember();
-        });
-    }
-}
-
-async function addMember() {
-    const nameInput = document.getElementById('member-name');
-    const typeSelect = document.getElementById('member-type');
-
-    const name = nameInput.value.trim();
-    const type = typeSelect.value;
-
-    if (!name || !type) {
-        alert('Por favor, preencha todos os campos.');
-        return;
-    }
-
-    showLoading('Salvando...');
-
-    const members = getMembers();
-    const newMember = {
-        id: Date.now(),
-        name: name,
-        availability: {
-            wednesday: document.querySelector('input[name="availability"][value="wednesday"]').checked,
-            sunday_morning: document.querySelector('input[name="availability"][value="sunday_morning"]').checked,
-            sunday_night: document.querySelector('input[name="availability"][value="sunday_night"]').checked
-        },
-        oncePerMonth: document.getElementById('member-once-month').checked,
-        partnerId: document.getElementById('member-partner').value || null
-    };
-
-    if (type === 'porteiro') {
-        members.porteiros.push(newMember);
-    } else if (type === 'auxiliar') {
-        members.auxiliares.push(newMember);
-    } else if (type === 'som') {
-        if (!members.som) members.som = [];
-        members.som.push(newMember);
-    } else if (type === 'brigadista_irmao') {
-        if (!members.brigadista_irmao) members.brigadista_irmao = [];
-        members.brigadista_irmao.push(newMember);
-    } else if (type === 'brigadista_irma') {
-        if (!members.brigadista_irma) members.brigadista_irma = [];
-        members.brigadista_irma.push(newMember);
-    }
-
-    // ✅ CORREÇÃO 7: Vínculo bidirecional de parceiros
-    if (newMember.partnerId) {
-        const allLists = ['porteiros', 'auxiliares', 'som', 'brigadista_irmao', 'brigadista_irma'];
-        for (const list of allLists) {
-            if (members[list]) {
-                const partner = members[list].find(m => String(m.id) === String(newMember.partnerId));
-                if (partner) {
-                    partner.partnerId = String(newMember.id);
-                    console.log(`🔗 Vínculo bidirecional: ${newMember.name} ↔ ${partner.name}`);
-                    break;
-                }
-            }
-        }
-    }
-
-    await saveMembers(members);
-    loadMembers();
-    updateDashboard();
-
-    hideLoading();
-
-    // Reset form
-    nameInput.value = '';
-    typeSelect.value = '';
-    document.getElementById('member-once-month').checked = false;
-    document.getElementById('member-partner').value = '';
-
-    // Update partner dropdowns since we added a new member
-    updatePartnerDropdown();
-
-    nameInput.focus();
-}
-
-function getPartnerName(member, members) {
-    if (!member) return null;
-    const allLists = ['porteiros', 'auxiliares', 'som', 'brigadista_irmao', 'brigadista_irma', 'brigadista'];
-
-    // 1. Try finding partner by partnerId
-    if (member.partnerId) {
-        for (const list of allLists) {
-            if (members[list]) {
-                const found = members[list].find(m => String(m.id) === String(member.partnerId));
-                if (found) return found.name;
-            }
-        }
-    }
-
-    // 2. Reciprocal Lookup: check if another member has partnerId pointing to this member.id
-    for (const list of allLists) {
-        if (members[list]) {
-            const reciprocal = members[list].find(m => String(m.partnerId) === String(member.id));
-            if (reciprocal) {
-                // Auto-heal reference
-                member.partnerId = String(reciprocal.id);
-                return reciprocal.name;
-            }
-        }
-    }
-
-    return null;
-}
-
-function updatePartnerDropdown() {
-    const select = document.getElementById('member-partner');
-    if (!select) return;
-
-    try {
-        const members = getMembers() || {};
-        const porteiros = (members.porteiros || []).map(m => ({ ...m, role: 'Porteiro' }));
-        const auxiliares = (members.auxiliares || []).map(m => ({ ...m, role: 'Auxiliar' }));
-        const som = (members.som || []).map(m => ({ ...m, role: 'Som' }));
-        const brigadistaIrmao = (members.brigadista_irmao || []).map(m => ({ ...m, role: 'Brigadista Irmão' }));
-        const brigadistaIrma = (members.brigadista_irma || []).map(m => ({ ...m, role: 'Brigadista Irmã' }));
-        const brigadistaOld = (members.brigadista || []).map(m => ({ ...m, role: 'Brigadista' }));
-
-        const allMembers = [
-            ...porteiros,
-            ...auxiliares,
-            ...som,
-            ...brigadistaIrmao,
-            ...brigadistaIrma,
-            ...brigadistaOld
-        ];
-
-        // Save current selection to restore if possible
-        const currentVal = select.value;
-
-        select.innerHTML = '<option value="">-- Ninguém (Sem vínculo) --</option>';
-
-        allMembers.sort((a, b) => a.name.localeCompare(b.name)).forEach(m => {
-            select.innerHTML += `<option value="${m.id}">${m.name} (${m.role})</option>`;
-        });
-
-        if (currentVal) {
-            select.value = currentVal;
-        }
-    } catch (error) {
-        console.error('Erro ao atualizar dropdown de parceiros:', error);
-    }
-}
-
-function syncAllPartners(members) {
-    if (!members) return;
-    const allLists = ['porteiros', 'auxiliares', 'som', 'brigadista_irmao', 'brigadista_irma', 'brigadista'];
-
-    const allMembers = [];
-    allLists.forEach(listName => {
-        if (Array.isArray(members[listName])) {
-            members[listName].forEach(m => allMembers.push(m));
-        }
-    });
-
-    let changed = false;
-
-    allMembers.forEach(m => {
-        if (m.partnerId) {
-            const partner = allMembers.find(p => String(p.id) === String(m.partnerId));
-            if (partner) {
-                if (String(partner.partnerId) !== String(m.id)) {
-                    partner.partnerId = String(m.id);
-                    changed = true;
-                }
-            }
-        }
-    });
-
-    return changed;
-}
-
-function openEditModal(type, id) {
-    const members = getMembers();
-    const list = members[type] || [];
-    const member = list.find(m => m.id === id);
-    if (!member) return;
-
-    document.getElementById('edit-member-id').value = member.id;
-    document.getElementById('edit-member-type').value = type;
-    document.getElementById('edit-member-name').value = member.name || '';
-    document.getElementById('edit-member-once-month').checked = !!member.oncePerMonth;
-
-    const avail = member.availability || { wednesday: true, sunday_morning: true, sunday_night: true };
-    document.getElementById('edit-avail-wednesday').checked = !!avail.wednesday;
-    document.getElementById('edit-avail-sunday-morning').checked = !!avail.sunday_morning;
-    document.getElementById('edit-avail-sunday-night').checked = !!avail.sunday_night;
-
-    const partnerSelect = document.getElementById('edit-member-partner');
-    partnerSelect.innerHTML = '<option value="">-- Ninguém (Sem vínculo) --</option>';
-
-    const allLists = ['porteiros', 'auxiliares', 'som', 'brigadista_irmao', 'brigadista_irma', 'brigadista'];
-    const candidates = [];
-    allLists.forEach(l => {
-        if (members[l]) {
-            members[l].forEach(m => {
-                if (m.id !== member.id) candidates.push(m);
-            });
-        }
-    });
-
-    candidates.sort((a, b) => a.name.localeCompare(b.name)).forEach(m => {
-        partnerSelect.innerHTML += `<option value="${m.id}">${m.name}</option>`;
-    });
-
-    partnerSelect.value = member.partnerId || '';
-
-    document.getElementById('edit-member-modal').style.display = 'flex';
-}
-
-function closeEditModal() {
-    document.getElementById('edit-member-modal').style.display = 'none';
-}
-
-async function saveEditedMember() {
-    const id = parseInt(document.getElementById('edit-member-id').value);
-    const type = document.getElementById('edit-member-type').value;
-    const name = document.getElementById('edit-member-name').value.trim();
-    const partnerId = document.getElementById('edit-member-partner').value || null;
-    const oncePerMonth = document.getElementById('edit-member-once-month').checked;
-    const wednesday = document.getElementById('edit-avail-wednesday').checked;
-    const sunday_morning = document.getElementById('edit-avail-sunday-morning').checked;
-    const sunday_night = document.getElementById('edit-avail-sunday-night').checked;
-
-    if (!name) {
-        alert('O nome não pode estar vazio.');
-        return;
-    }
-
-    showLoading('Salvando alterações...');
-
-    const members = getMembers();
-    const list = members[type] || [];
-    const member = list.find(m => m.id === id);
-
-    if (member) {
-        const oldPartnerId = member.partnerId;
-
-        member.name = name;
-        member.partnerId = partnerId;
-        member.oncePerMonth = oncePerMonth;
-        member.availability = { wednesday, sunday_morning, sunday_night };
-
-        const allLists = ['porteiros', 'auxiliares', 'som', 'brigadista_irmao', 'brigadista_irma', 'brigadista'];
-
-        if (oldPartnerId && String(oldPartnerId) !== String(partnerId)) {
-            allLists.forEach(l => {
-                if (members[l]) {
-                    const oldP = members[l].find(m => String(m.id) === String(oldPartnerId));
-                    if (oldP && String(oldP.partnerId) === String(id)) {
-                        oldP.partnerId = null;
-                    }
-                }
-            });
-        }
-
-        if (partnerId) {
-            allLists.forEach(l => {
-                if (members[l]) {
-                    const newP = members[l].find(m => String(m.id) === String(partnerId));
-                    if (newP) {
-                        newP.partnerId = String(id);
-                    }
-                }
-            });
-        }
-    }
-
-    syncAllPartners(members);
-    await saveMembers(members);
-    closeEditModal();
-    loadMembers();
-    updateDashboard();
-    hideLoading();
-}
-
-function editMember(type, id) {
-    openEditModal(type, id);
-}
-
-async function removeMember(type, id) {
-    if (!confirm('Tem certeza que deseja remover este membro?')) {
-        return;
-    }
-
-    showLoading('Removendo...');
-
-    const members = getMembers();
-
-    if (type === 'porteiro') {
-        members.porteiros = (members.porteiros || []).filter(m => m.id !== id);
-    } else if (type === 'auxiliar') {
-        members.auxiliares = (members.auxiliares || []).filter(m => m.id !== id);
-    } else if (type === 'som') {
-        if (members.som) {
-            members.som = members.som.filter(m => m.id !== id);
-        }
-    } else if (type === 'brigadista_irmao') {
-        if (members.brigadista_irmao) {
-            members.brigadista_irmao = members.brigadista_irmao.filter(m => m.id !== id);
-        }
-    } else if (type === 'brigadista_irma') {
-        if (members.brigadista_irma) {
-            members.brigadista_irma = members.brigadista_irma.filter(m => m.id !== id);
-        }
-    }
-
-    // Remover vínculo de parceiro que apontava para este membro
-    const allLists = ['porteiros', 'auxiliares', 'som', 'brigadista_irmao', 'brigadista_irma'];
-    allLists.forEach(listName => {
-        if (members[listName]) {
-            members[listName].forEach(m => {
-                if (String(m.partnerId) === String(id)) {
-                    m.partnerId = null;
-                }
-            });
-        }
-    });
-
-    await saveMembers(members);
-    loadMembers();
-    updateDashboard();
-
-    hideLoading();
-}
-
-function loadMembers() {
-    const members = getMembers();
-
-    // Update partner dropdown
-    updatePartnerDropdown();
-
-    // Porteiros
-    const porteirosList = document.getElementById('porteiros-list');
-    const porteirosEmpty = document.getElementById('porteiros-empty');
-
-    if (porteirosList) {
-        porteirosList.innerHTML = '';
-        const porteiros = members.porteiros || [];
-
-        if (porteiros.length === 0) {
-            porteirosEmpty.style.display = 'block';
-        } else {
-            porteirosEmpty.style.display = 'none';
-            porteiros.forEach(member => {
-                const partnerName = getPartnerName(member, members);
-                const partnerBadge = partnerName ? `<span class="partner-badge" style="font-size: 0.8em; color: #4f46e5; background: #eef2ff; padding: 2px 6px; border-radius: 10px; margin-left: 6px; font-weight: 500;">👥 ${partnerName}</span>` : '';
-                porteirosList.innerHTML += `
-                    <li class="member-item" style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
-                        <span class="member-name">${member.name}${partnerBadge}</span>
-                        <div style="display: flex; gap: 4px; align-items: center;">
-                            <button class="btn-secondary" style="padding: 2px 8px; font-size: 0.85em;" onclick="editMember('porteiros', ${member.id})">✏️ Editar</button>
-                            <button class="btn-danger" style="padding: 2px 8px; font-size: 0.85em;" onclick="removeMember('porteiro', ${member.id})">Remover</button>
-                        </div>
-                    </li>
-                `;
-            });
-        }
-    }
-
-    // Auxiliares
-    const auxiliaresList = document.getElementById('auxiliares-list');
-    const auxiliaresEmpty = document.getElementById('auxiliares-empty');
-
-    if (auxiliaresList) {
-        auxiliaresList.innerHTML = '';
-        const auxiliares = members.auxiliares || [];
-
-        if (auxiliares.length === 0) {
-            auxiliaresEmpty.style.display = 'block';
-        } else {
-            auxiliaresEmpty.style.display = 'none';
-            auxiliares.forEach(member => {
-                const partnerName = getPartnerName(member, members);
-                const partnerBadge = partnerName ? `<span class="partner-badge" style="font-size: 0.8em; color: #4f46e5; background: #eef2ff; padding: 2px 6px; border-radius: 10px; margin-left: 6px; font-weight: 500;">👥 ${partnerName}</span>` : '';
-                auxiliaresList.innerHTML += `
-                    <li class="member-item" style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
-                        <span class="member-name">${member.name}${partnerBadge}</span>
-                        <div style="display: flex; gap: 4px; align-items: center;">
-                            <button class="btn-secondary" style="padding: 2px 8px; font-size: 0.85em;" onclick="editMember('auxiliares', ${member.id})">✏️ Editar</button>
-                            <button class="btn-danger" style="padding: 2px 8px; font-size: 0.85em;" onclick="removeMember('auxiliar', ${member.id})">Remover</button>
-                        </div>
-                    </li>
-                `;
-            });
-        }
-    }
-
-    // Operadores de Som
-    const somList = document.getElementById('som-list');
-    const somEmpty = document.getElementById('som-empty');
-
-    if (somList) {
-        somList.innerHTML = '';
-        const somMembers = members.som || [];
-
-        if (somMembers.length === 0) {
-            somEmpty.style.display = 'block';
-        } else {
-            somEmpty.style.display = 'none';
-            somMembers.forEach(member => {
-                const partnerName = getPartnerName(member, members);
-                const partnerBadge = partnerName ? `<span class="partner-badge" style="font-size: 0.8em; color: #4f46e5; background: #eef2ff; padding: 2px 6px; border-radius: 10px; margin-left: 6px; font-weight: 500;">👥 ${partnerName}</span>` : '';
-                somList.innerHTML += `
-                    <li class="member-item" style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
-                        <span class="member-name">${member.name}${partnerBadge}</span>
-                        <div style="display: flex; gap: 4px; align-items: center;">
-                            <button class="btn-secondary" style="padding: 2px 8px; font-size: 0.85em;" onclick="editMember('som', ${member.id})">✏️ Editar</button>
-                            <button class="btn-danger" style="padding: 2px 8px; font-size: 0.85em;" onclick="removeMember('som', ${member.id})">Remover</button>
-                        </div>
-                    </li>
-                `;
-            });
-        }
-    }
-
-    // Brigadistas (Irmãos)
-    const brigadistaIrmaoList = document.getElementById('brigadista-irmao-list');
-    const brigadistaIrmaoEmpty = document.getElementById('brigadista-irmao-empty');
-
-    if (brigadistaIrmaoList) {
-        brigadistaIrmaoList.innerHTML = '';
-        const brigadistaIrmaoMembers = members.brigadista_irmao || [];
-
-        if (brigadistaIrmaoMembers.length === 0) {
-            brigadistaIrmaoEmpty.style.display = 'block';
-        } else {
-            brigadistaIrmaoEmpty.style.display = 'none';
-            brigadistaIrmaoMembers.forEach(member => {
-                const partnerName = getPartnerName(member, members);
-                const partnerBadge = partnerName ? `<span class="partner-badge" style="font-size: 0.8em; color: #4f46e5; background: #eef2ff; padding: 2px 6px; border-radius: 10px; margin-left: 6px; font-weight: 500;">👥 ${partnerName}</span>` : '';
-                brigadistaIrmaoList.innerHTML += `
-                    <li class="member-item" style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
-                        <span class="member-name">${member.name}${partnerBadge}</span>
-                        <div style="display: flex; gap: 4px; align-items: center;">
-                            <button class="btn-secondary" style="padding: 2px 8px; font-size: 0.85em;" onclick="editMember('brigadista_irmao', ${member.id})">✏️ Editar</button>
-                            <button class="btn-danger" style="padding: 2px 8px; font-size: 0.85em;" onclick="removeMember('brigadista_irmao', ${member.id})">Remover</button>
-                        </div>
-                    </li>
-                `;
-            });
-        }
-    }
-
-    // Brigadistas (Irmãs)
-    const brigadistaIrmaList = document.getElementById('brigadista-irma-list');
-    const brigadistaIrmaEmpty = document.getElementById('brigadista-irma-empty');
-
-    if (brigadistaIrmaList) {
-        brigadistaIrmaList.innerHTML = '';
-        const brigadistaIrmaMembers = members.brigadista_irma || [];
-
-        if (brigadistaIrmaMembers.length === 0) {
-            brigadistaIrmaEmpty.style.display = 'block';
-        } else {
-            brigadistaIrmaEmpty.style.display = 'none';
-            brigadistaIrmaMembers.forEach(member => {
-                const partnerName = getPartnerName(member, members);
-                const partnerBadge = partnerName ? `<span class="partner-badge" style="font-size: 0.8em; color: #4f46e5; background: #eef2ff; padding: 2px 6px; border-radius: 10px; margin-left: 6px; font-weight: 500;">👥 ${partnerName}</span>` : '';
-                brigadistaIrmaList.innerHTML += `
-                    <li class="member-item" style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
-                        <span class="member-name">${member.name}${partnerBadge}</span>
-                        <div style="display: flex; gap: 4px; align-items: center;">
-                            <button class="btn-secondary" style="padding: 2px 8px; font-size: 0.85em;" onclick="editMember('brigadista_irma', ${member.id})">✏️ Editar</button>
-                            <button class="btn-danger" style="padding: 2px 8px; font-size: 0.85em;" onclick="removeMember('brigadista_irma', ${member.id})">Remover</button>
-                        </div>
-                    </li>
-                `;
-            });
-        }
-    }
-}
-
-// ========================================
-// SCHEDULE MANAGEMENT
-// ========================================
-
-function getSchedules() {
-    return schedulesCache;
-}
-
-async function saveSchedulesData(schedules) {
-    schedulesCache = schedules;
-    await saveSchedulesToDb(schedules);
-}
-
-function setupYearSelector() {
-    const yearSelect = document.getElementById('year-select');
-    if (!yearSelect) return;
-
-    const currentYear = new Date().getFullYear();
-
-    for (let year = currentYear - 1; year <= currentYear + 5; year++) {
-        yearSelect.innerHTML += `<option value="${year}">${year}</option>`;
-    }
-}
-
-function setCurrentMonthYear() {
-    const now = new Date();
-    const monthSelect = document.getElementById('month-select');
-    const yearSelect = document.getElementById('year-select');
-
-    if (monthSelect) monthSelect.value = now.getMonth();
-    if (yearSelect) yearSelect.value = now.getFullYear();
-}
+// ---------- Início ----------
 
 function getServiceDays(month, year) {
     const services = [];
-    const daysInMonth = new Date(year, month + 1, 0).getDate();
-
-    for (let day = 1; day <= daysInMonth; day++) {
+    const days = new Date(year, month + 1, 0).getDate();
+    for (let day = 1; day <= days; day++) {
         const date = new Date(year, month, day);
-        const dayOfWeek = date.getDay();
-
-        // Wednesday (3)
-        if (dayOfWeek === 3) {
-            services.push({
-                date: date,
-                type: 'Quarta - Noite',
-                cssClass: 'wednesday'
-            });
+        if (date.getDay() === 3) {
+            services.push({ date, period: 'wednesday', type: 'Quarta - Noite', short: 'Noite' });
         }
-
-        // Sunday (0)
-        if (dayOfWeek === 0) {
-            services.push({
-                date: date,
-                type: 'Domingo - Manhã (Jovens/Crianças)',
-                cssClass: 'sunday-morning'
-            });
-            services.push({
-                date: date,
-                type: 'Domingo - Noite',
-                cssClass: 'sunday-night'
-            });
+        if (date.getDay() === 0) {
+            services.push({ date, period: 'sunday_morning', type: 'Domingo - Manhã (Jovens/Crianças)', short: 'Manhã, jovens e crianças' });
+            services.push({ date, period: 'sunday_night', type: 'Domingo - Noite', short: 'Noite' });
         }
     }
-
-    return services;
+    return services.map((s, index) => ({ ...s, index }));
 }
 
-function generateScheduleForm() {
-    const month = parseInt(document.getElementById('month-select').value);
-    const year = parseInt(document.getElementById('year-select').value);
+const formatDate = date =>
+    `${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()} (${DAY_NAMES[date.getDay()]})`;
 
-    const members = getMembers();
+const dayCell = date => `
+    <span class="day">${pad(date.getDate())}</span>
+    <span class="weekday">${DAY_NAMES[date.getDay()]}</span>`;
 
-    if (members.porteiros.length < 2 || members.auxiliares.length < 2) {
-        alert('É necessário ter pelo menos 2 porteiros e 2 auxiliares cadastrados para gerar a escala.');
+// Dados salvos de um culto, ou null se o mês não tem escala
+function savedService(def, date, index) {
+    const month = date.getMonth();
+    const year = date.getFullYear();
+    const saved = getSchedule(def, month, year);
+    return saved ? toList(saved.services).find(s => s.serviceId === `${def.prefix}${year}-${month}-${index}`) || null : null;
+}
+
+function renderHome() {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const next = new Date(today.getFullYear(), today.getMonth() + 1, 1);
+    const services = [
+        ...getServiceDays(today.getMonth(), today.getFullYear()),
+        ...getServiceDays(next.getMonth(), next.getFullYear())
+    ].filter(s => s.date >= today).slice(0, 6);
+
+    $('next-services').innerHTML = services.map((service, i) => {
+        const newDay = i === 0 || services[i - 1].date.getTime() !== service.date.getTime();
+        const people = SCHEDULES.map(def => {
+            const saved = savedService(def, service.date, service.index);
+            const names = saved ? def.slots.map(s => saved[s.field]).filter(Boolean) : [];
+            return `<td data-label="${esc(def.title)}">${names.length ? names.map(esc).join('<br>') : '<span class="muted">Sem escala</span>'}</td>`;
+        }).join('');
+        return `<tr class="${newDay ? 'new-day' : ''}">
+            <th scope="row">${newDay ? dayCell(service.date) : ''}</th>
+            <td class="service">${newDay ? `<span class="month">${MONTH_NAMES[service.date.getMonth()]}</span>` : ''}${service.short}</td>${people}</tr>`;
+    }).join('');
+}
+
+// ---------- Membros ----------
+
+function getPartner(member) {
+    return member.partnerId ? allMembers().find(m => sameId(m.id, member.partnerId)) : null;
+}
+
+function memberNotes(member) {
+    const today = isoDate(new Date());
+    const partner = getPartner(member);
+    const notes = [];
+    if (partner) notes.push(`Serve com ${partner.name}`);
+    if (member.oncePerMonth) notes.push('1 vez por mês');
+    toList(member.unavailable).filter(p => p.to >= today)
+        .forEach(p => notes.push(`Não pode ${periodLabel(p)}`));
+    return notes;
+}
+
+function renderMembers() {
+    const filter = $('member-filter').value;
+    const search = normalizeName($('member-search').value);
+    const lists = filter ? [filter] : Object.keys(LISTS);
+    $('members').innerHTML = lists.map(list => {
+        const members = [...state.members[list]].sort(byName).filter(m => normalizeName(m.name).includes(search));
+        if (search && !members.length) return '';
+        const rows = members.map(m => {
+            const days = Object.keys(PERIODS).filter(p => m.availability && m.availability[p]);
+            const daysText = days.length === 3 ? 'Todos os cultos' : days.map(p => PERIODS[p]).join(', ') || 'Nenhum culto';
+            return `<li><button type="button" data-list="${list}" data-id="${esc(m.id)}">
+                <span class="name">${esc(m.name)}</span>
+                <span class="days">${daysText}</span>
+                <span class="notes">${memberNotes(m).map(esc).join('<br>')}</span>
+            </button></li>`;
+        }).join('');
+        return `<section class="group">
+            <h2>${LISTS[list].title} <span class="count">${members.length}</span></h2>
+            ${rows ? `<ul>${rows}</ul>` : '<p class="muted">Ninguém cadastrado.</p>'}
+        </section>`;
+    }).join('') || '<p class="muted">Nenhum membro encontrado.</p>';
+}
+
+function openMemberDialog(list, id) {
+    const member = id ? state.members[list].find(m => sameId(m.id, id)) : null;
+    editing = member ? { list, member } : null;
+    const availability = member ? member.availability || {} : { wednesday: true, sunday_morning: true, sunday_night: true };
+
+    $('member-title').textContent = member ? 'Editar membro' : 'Adicionar membro';
+    $('member-name').value = member ? member.name : '';
+    $('member-list').value = list || $('member-filter').value || 'porteiros';
+    Object.keys(PERIODS).forEach(p => { $(`avail-${p}`).checked = !!availability[p]; });
+    $('member-once').checked = !!(member && member.oncePerMonth);
+    $('member-remove').hidden = !member;
+    $('member-error').textContent = '';
+    $('date-from').value = $('date-to').value = '';
+
+    const others = allMembers().filter(m => !member || !sameId(m.id, member.id)).sort(byName);
+    $('member-partner').innerHTML = '<option value="">Ninguém</option>' + others.map(m =>
+        `<option value="${esc(m.id)}">${esc(m.name)} (${LISTS[m.list].one})</option>`).join('');
+    const partner = member && getPartner(member);
+    $('member-partner').value = partner ? partner.id : '';
+
+    draftDates = member ? toList(member.unavailable).map(p => ({ ...p })) : [];
+    renderDates();
+    $('member-dialog').showModal();
+}
+
+function renderDates() {
+    draftDates.sort((a, b) => a.from.localeCompare(b.from));
+    $('dates').innerHTML = draftDates.map((p, i) =>
+        `<li>${periodLabel(p)} <button type="button" class="link" data-index="${i}" aria-label="Remover ${periodLabel(p)}">Remover</button></li>`).join('');
+}
+
+// Devolve false se as datas digitadas não valem
+function addDates() {
+    const from = $('date-from').value;
+    const to = $('date-to').value || from;
+    if (!from || to < from) {
+        $('member-error').textContent = from ? 'A data final precisa ser depois da inicial.' : 'Escolha a data inicial.';
+        return false;
+    }
+    if (!draftDates.some(p => p.from === from && p.to === to)) draftDates.push({ from, to });
+    $('member-error').textContent = '';
+    $('date-from').value = $('date-to').value = '';
+    renderDates();
+    return true;
+}
+
+// Mantém a dupla sempre nos dois sentidos e só entre os dois
+function linkPartner(members, id, partnerId) {
+    Object.keys(LISTS).forEach(list => members[list].forEach(m => {
+        if (sameId(m.id, id)) m.partnerId = partnerId || null;
+        else if (partnerId && sameId(m.id, partnerId)) m.partnerId = String(id);
+        else if (m.partnerId && (sameId(m.partnerId, id) || (partnerId && sameId(m.partnerId, partnerId)))) m.partnerId = null;
+    }));
+}
+
+const copyMembers = () => JSON.parse(JSON.stringify(state.members));
+
+async function commitMembers(members) {
+    if (!await saveData('members', members)) {
+        saveFailed();
+        return false;
+    }
+    state.members = members;
+    renderMembers();
+    if (form) renderSheet();
+    return true;
+}
+
+async function saveMember(event) {
+    event.preventDefault();
+    // Datas digitadas e não adicionadas também contam
+    if (($('date-from').value || $('date-to').value) && !addDates()) return;
+
+    const name = $('member-name').value.trim();
+    const list = $('member-list').value;
+    const id = editing ? editing.member.id : Date.now();
+    if (!name) {
+        $('member-error').textContent = 'Digite o nome.';
+        return;
+    }
+    if (state.members[list].some(m => !sameId(m.id, id) && normalizeName(m.name) === normalizeName(name))) {
+        $('member-error').textContent = 'Já existe alguém com esse nome nesta função.';
         return;
     }
 
-    const services = getServiceDays(month, year);
-
-    // Update title
-    document.getElementById('schedule-title').textContent = `Escala de ${MONTH_NAMES[month]} ${year}`;
-
-    // Generate table rows
-    const tbody = document.getElementById('schedule-body');
-    tbody.innerHTML = '';
-
-    // Check if there's a saved schedule for this month
-    const schedules = getSchedules();
-    const existingSchedule = schedules.find(s => s.month === month && s.year === year);
-
-    services.forEach((service, index) => {
-        const dateStr = formatDate(service.date);
-        const serviceId = `${year}-${month}-${index}`;
-
-        // Get saved values if exist
-        let savedData = null;
-        if (existingSchedule) {
-            savedData = existingSchedule.services.find(s => s.serviceId === serviceId);
-        }
-
-        const row = document.createElement('tr');
-        row.className = service.cssClass;
-        row.innerHTML = `
-            <td class="date-cell">${dateStr}</td>
-            <td class="culto-cell">${service.type}</td>
-            <td>${createMemberSelect('porteiro-principal', serviceId, members.porteiros, savedData?.porteiroPrincipal)}</td>
-            <td>${createMemberSelect('porteiro-lateral', serviceId, members.porteiros, savedData?.porteiroLateral)}</td>
-            <td>${createMemberSelect('auxiliar-principal', serviceId, members.auxiliares, savedData?.auxiliarPrincipal)}</td>
-            <td>${createMemberSelect('auxiliar-lateral', serviceId, members.auxiliares, savedData?.auxiliarLateral)}</td>
-        `;
-
-        tbody.appendChild(row);
-    });
-
-    // Show the form
-    document.getElementById('schedule-form-container').style.display = 'block';
-}
-
-function createMemberSelect(prefix, serviceId, members, selectedValue = '') {
-    let options = '<option value="">Selecione...</option>';
-
-    members.forEach(member => {
-        const selected = selectedValue === member.name ? 'selected' : '';
-        options += `<option value="${member.name}" ${selected}>${member.name}</option>`;
-    });
-
-    return `<select id="${prefix}-${serviceId}" class="member-select">${options}</select>`;
-}
-
-function formatDate(date) {
-    const day = date.getDate().toString().padStart(2, '0');
-    const month = (date.getMonth() + 1).toString().padStart(2, '0');
-    const year = date.getFullYear();
-    const dayName = DAY_NAMES[date.getDay()];
-
-    return `${day}/${month}/${year} (${dayName})`;
-}
-
-async function saveSchedule() {
-    const month = parseInt(document.getElementById('month-select').value);
-    const year = parseInt(document.getElementById('year-select').value);
-
-    showLoading('Salvando escala...');
-
-    const rows = document.querySelectorAll('#schedule-body tr');
-    const servicesData = [];
-
-    rows.forEach((row, index) => {
-        const serviceId = `${year}-${month}-${index}`;
-        const dateCell = row.querySelector('.date-cell').textContent;
-        const cultoCell = row.querySelector('.culto-cell').textContent;
-
-        servicesData.push({
-            serviceId: serviceId,
-            date: dateCell,
-            type: cultoCell,
-            porteiroPrincipal: document.getElementById(`porteiro-principal-${serviceId}`)?.value || '',
-            porteiroLateral: document.getElementById(`porteiro-lateral-${serviceId}`)?.value || '',
-            auxiliarPrincipal: document.getElementById(`auxiliar-principal-${serviceId}`)?.value || '',
-            auxiliarLateral: document.getElementById(`auxiliar-lateral-${serviceId}`)?.value || ''
-        });
-    });
-
-    const schedules = getSchedules();
-
-    // Remove existing schedule for this month if any
-    const existingIndex = schedules.findIndex(s => s.month === month && s.year === year);
-    if (existingIndex !== -1) {
-        schedules.splice(existingIndex, 1);
-    }
-
-    // Add new schedule
-    schedules.push({
-        id: Date.now(),
-        month: month,
-        year: year,
-        monthName: MONTH_NAMES[month],
-        services: servicesData,
-        createdAt: new Date().toISOString()
-    });
-
-    await saveSchedulesData(schedules);
-    loadSchedules();
-    updateDashboard();
-
-    hideLoading();
-    alert('Escala salva com sucesso!');
-}
-
-function loadSchedules() {
-    const schedules = getSchedules();
-    const list = document.getElementById('saved-schedules-list');
-    const empty = document.getElementById('schedules-empty');
-
-    if (!list) return;
-
-    list.innerHTML = '';
-
-    if (schedules.length === 0) {
-        empty.style.display = 'block';
+    const members = copyMembers();
+    const availability = {};
+    Object.keys(PERIODS).forEach(p => { availability[p] = $(`avail-${p}`).checked; });
+    const member = {
+        ...(editing ? editing.member : {}),
+        id, name, availability,
+        oncePerMonth: $('member-once').checked,
+        unavailable: draftDates
+    };
+    if (editing && editing.list === list) {
+        members[list] = members[list].map(m => sameId(m.id, id) ? member : m);
     } else {
-        empty.style.display = 'none';
+        if (editing) members[editing.list] = members[editing.list].filter(m => !sameId(m.id, id));
+        members[list].push(member);
+    }
+    linkPartner(members, id, $('member-partner').value);
 
-        // Sort by year and month descending
-        schedules.sort((a, b) => {
-            if (a.year !== b.year) return b.year - a.year;
-            return b.month - a.month;
-        });
-
-        schedules.forEach(schedule => {
-            list.innerHTML += `
-                <div class="schedule-item">
-                    <div class="schedule-item-info">
-                        <span class="schedule-item-icon">📅</span>
-                        <span class="schedule-item-name">${schedule.monthName} ${schedule.year}</span>
-                    </div>
-                    <div class="schedule-item-actions">
-                        <button class="btn-secondary" onclick="loadSavedSchedule(${schedule.month}, ${schedule.year})">
-                            📝 Editar
-                        </button>
-                        <button class="btn-primary" onclick="generatePDFForSchedule(${schedule.month}, ${schedule.year})">
-                            📄 PDF
-                        </button>
-                        <button class="btn-danger" onclick="deleteSchedule(${schedule.id})">
-                            🗑️
-                        </button>
-                    </div>
-                </div>
-            `;
-        });
+    if (await busy(event.submitter, () => commitMembers(members))) {
+        $('member-dialog').close();
+        toast(`${name} salvo.`);
     }
 }
 
-function loadSavedSchedule(month, year) {
-    document.getElementById('month-select').value = month;
-    document.getElementById('year-select').value = year;
-    generateScheduleForm();
+async function removeMember() {
+    const { list, member } = editing;
+    if (!await ask(`Remover ${member.name}?`, 'As escalas já salvas continuam com o nome.', 'Remover', true)) return;
+    const members = copyMembers();
+    linkPartner(members, member.id, null);
+    members[list] = members[list].filter(m => !sameId(m.id, member.id));
+    if (await commitMembers(members)) {
+        $('member-dialog').close();
+        toast(`${member.name} removido.`);
+    }
+}
+
+// ---------- Escalas ----------
+
+async function canLeaveForm() {
+    if (!form || !form.dirty) return true;
+    const leave = await ask('Sair sem salvar?', 'As mudanças feitas nesta escala serão perdidas.', 'Sair sem salvar', true);
+    if (leave) openSchedule(form.def.id, form.month, form.year);
+    return leave;
+}
+
+function openSchedule(id, month, year) {
+    const def = getDef(id);
+    const services = getServiceDays(month, year).map(service => {
+        const saved = savedService(def, service.date, service.index) || {};
+        return Object.fromEntries(def.slots.map(s => [s.field, saved[s.field] || '']));
+    });
+    form = { def, month, year, services, dirty: false };
+    renderSheet();
+}
+
+async function goToSchedule(id, month, year) {
+    if (!await canLeaveForm()) return;
+    const date = new Date(year, month, 1);
+    openSchedule(id, date.getMonth(), date.getFullYear());
+}
+
+function nameOptions(list, selected) {
+    const names = state.members[list].map(m => m.name).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+    // Nome salvo que saiu do cadastro continua aparecendo
+    if (selected && !names.includes(selected)) names.unshift(selected);
+    return '<option value=""></option>' + names.map(n =>
+        `<option ${n === selected ? 'selected' : ''}>${esc(n)}</option>`).join('');
+}
+
+function renderSheet() {
+    const { def, month, year, services } = form;
+    const saved = getSchedule(def, month, year);
+
+    document.querySelectorAll('#schedule-types button').forEach(b =>
+        b.setAttribute('aria-pressed', b.dataset.id === def.id));
+    $('sheet-title').textContent = `${MONTH_NAMES[month]} ${year}`;
+    $('sheet-status').textContent = form.dirty ? 'Mudanças não salvas' : saved ? 'Salva' : 'Ainda não montada';
+    $('sheet-status').className = form.dirty ? 'status dirty' : 'status';
+    $('sheet-head').innerHTML = '<th scope="col">Dia</th><th scope="col">Culto</th>' +
+        def.slots.map(s => `<th scope="col">${s.label}</th>`).join('');
+
+    const days = getServiceDays(month, year);
+    $('sheet-body').innerHTML = days.map((service, i) => {
+        const newDay = i === 0 || days[i - 1].date.getTime() !== service.date.getTime();
+        const cells = def.slots.map(s => `
+            <td data-label="${s.label}"><select data-index="${i}" data-field="${s.field}"
+                aria-label="${s.label}, ${formatDate(service.date)}, ${service.short}">${nameOptions(s.list, services[i][s.field])}</select></td>`).join('');
+        return `<tr class="${newDay ? 'new-day' : ''}">
+            <th scope="row">${newDay ? dayCell(service.date) : ''}</th>
+            <td class="service">${service.short}</td>${cells}</tr>`;
+    }).join('');
+
+    $('pdf-buttons').innerHTML = def.pdfs.map((p, i) =>
+        `<button type="button" class="btn" data-pdf="${i}">${p.label}</button>`).join('');
+    renderSaved();
+}
+
+function renderSaved() {
+    const { def, month, year } = form;
+    const list = [...state[def.key]].sort((a, b) => b.year - a.year || b.month - a.month);
+    $('saved-list').innerHTML = list.map(s => `
+        <li>
+            <button type="button" class="link" data-open="${s.month}-${s.year}"
+                ${s.month === month && s.year === year ? 'aria-current="true"' : ''}>${MONTH_NAMES[s.month]} ${s.year}</button>
+            <button type="button" class="link quiet" data-delete="${esc(s.id)}"
+                aria-label="Excluir ${MONTH_NAMES[s.month]} ${s.year}">Excluir</button>
+        </li>`).join('') || '<li class="muted">Nenhuma escala salva.</li>';
+}
+
+// Nomes da escala que não pode coincidir no mesmo dia (porteiros e som)
+function getBusyNames(def, date) {
+    if (!def.conflictsWith) return new Set();
+    const other = getDef(def.conflictsWith);
+    const names = getServiceDays(date.getMonth(), date.getFullYear())
+        .filter(s => s.date.getTime() === date.getTime())
+        .flatMap(s => {
+            const saved = savedService(other, s.date, s.index);
+            return saved ? other.slots.map(slot => normalizeName(saved[slot.field])).filter(Boolean) : [];
+        });
+    return new Set(names);
+}
+
+async function autoFill() {
+    const { def, month, year } = form;
+    const members = allMembers([...new Set(def.slots.map(s => s.list))]);
+    if (!members.length) return toast('Cadastre os membros desta função antes de preencher.', true);
+    if (form.services.some(s => Object.values(s).some(Boolean)) &&
+        !await ask('Preencher de novo?', 'Os nomes que estão nesta escala serão trocados.', 'Preencher')) return;
+
+    const previous = month === 0 ? getSchedule(def, 11, year - 1) : getSchedule(def, month - 1, year);
+    form.services = Scheduler.generate({
+        services: getServiceDays(month, year),
+        slots: def.slots,
+        members,
+        previousNames: previous ? toList(previous.services).flatMap(s => def.slots.map(x => s[x.field]).filter(Boolean)) : [],
+        getBusyNames: date => getBusyNames(def, date),
+        allowConflict: def.allowConflict
+    });
+    form.dirty = true;
+    renderSheet();
+
+    const empty = form.services.flatMap(s => Object.values(s)).filter(n => !n).length;
+    if (empty) toast(`${empty} ${empty === 1 ? 'vaga ficou vazia' : 'vagas ficaram vazias'} por falta de gente disponível. Confira antes de salvar.`, true);
+    else toast('Escala preenchida. Confira e salve.');
+}
+
+function findProblems() {
+    const { def, month, year, services } = form;
+    const problems = [];
+    getServiceDays(month, year).forEach((service, i) => {
+        const day = `${pad(service.date.getDate())}/${pad(month + 1)}`;
+        const busyNames = getBusyNames(def, service.date);
+        const names = Object.values(services[i]).filter(Boolean);
+        def.slots.forEach(slot => {
+            const name = services[i][slot.field];
+            const member = state.members[slot.list].find(m => m.name === name);
+            if (member && isUnavailable(member, service.date)) problems.push(`${day}: ${name} não pode nesta data`);
+        });
+        new Set(names).forEach(name => {
+            if (names.filter(n => n === name).length > 1) problems.push(`${day}: ${name} está repetido no mesmo culto`);
+            if (busyNames.has(normalizeName(name))) problems.push(`${day}: ${name} já está na escala de ${getDef(def.conflictsWith).title.toLowerCase()}`);
+        });
+    });
+    return [...new Set(problems)];
+}
+
+async function saveSchedule(button) {
+    const { def, month, year, services } = form;
+    const problems = findProblems();
+    if (problems.length) {
+        const extra = problems.length > 8 ? `\ne mais ${problems.length - 8}` : '';
+        if (!await ask('Salvar assim mesmo?', problems.slice(0, 8).join('\n') + extra, 'Salvar')) return null;
+    }
+    const schedule = {
+        id: Date.now(), month, year,
+        monthName: MONTH_NAMES[month],
+        services: getServiceDays(month, year).map((service, i) => ({
+            serviceId: `${def.prefix}${year}-${month}-${i}`,
+            date: formatDate(service.date),
+            type: service.type,
+            ...services[i]
+        })),
+        createdAt: new Date().toISOString()
+    };
+    const list = [...state[def.key].filter(s => !(s.month === month && s.year === year)), schedule];
+    if (!await busy(button, () => saveData(def.key, list))) {
+        saveFailed();
+        return null;
+    }
+    state[def.key] = list;
+    form.dirty = false;
+    renderSheet();
+    renderHome();
+    toast('Escala salva.');
+    return schedule;
+}
+
+async function printSchedule(button) {
+    const { def, month, year } = form;
+    const pdf = def.pdfs[button.dataset.pdf];
+    if (!form.services.some(s => Object.values(s).some(Boolean))) {
+        return toast('Preencha a escala antes de gerar o PDF.', true);
+    }
+    const schedule = form.dirty ? await saveSchedule(button) : getSchedule(def, month, year);
+    if (schedule) openPDF(def, pdf, schedule);
 }
 
 async function deleteSchedule(id) {
-    if (!confirm('Tem certeza que deseja excluir esta escala?')) {
-        return;
-    }
-
-    showLoading('Excluindo...');
-
-    let schedules = getSchedules();
-    schedules = schedules.filter(s => s.id !== id);
-    await saveSchedulesData(schedules);
-    loadSchedules();
-    updateDashboard();
-
-    hideLoading();
+    const { def } = form;
+    const schedule = state[def.key].find(s => sameId(s.id, id));
+    const period = `${MONTH_NAMES[schedule.month]} ${schedule.year}`;
+    if (!await ask(`Excluir a escala de ${period}?`, 'Não dá para desfazer.', 'Excluir', true)) return;
+    const list = state[def.key].filter(s => s !== schedule);
+    if (!await saveData(def.key, list)) return saveFailed();
+    state[def.key] = list;
+    if (schedule.month === form.month && schedule.year === form.year) openSchedule(def.id, form.month, form.year);
+    else renderSaved();
+    renderHome();
+    toast(`Escala de ${period} excluída.`);
 }
 
-// ========================================
-// CROSS-TAB EXCLUSION HELPERS (Porteiros ↔ Som)
-// ========================================
+// ---------- Configurações ----------
 
-function getAssignedPorteirosForDate(month, year, date) {
-    const assignedNames = new Set();
-    const targetDateStr = formatDate(date);
-    const targetDayStr = date.toDateString();
-
-    // 1. Check DOM elements if Porteiro form is currently rendered in HTML
-    const services = getServiceDays(month, year);
-    services.forEach((service, index) => {
-        if (service.date.toDateString() === targetDayStr) {
-            const serviceId = `${year}-${month}-${index}`;
-            const roles = ['porteiro-principal', 'porteiro-lateral', 'auxiliar-principal', 'auxiliar-lateral'];
-            roles.forEach(role => {
-                const el = document.getElementById(`${role}-${serviceId}`);
-                if (el && el.value) {
-                    assignedNames.add(el.value.trim().toLowerCase());
-                }
-            });
-        }
-    });
-
-    // 2. Check saved Porteiros schedule for this month/year in schedulesCache
-    const schedules = getSchedules();
-    const saved = schedules.find(s => s.month === month && s.year === year);
-    if (saved && saved.services) {
-        saved.services.forEach(svc => {
-            if (svc.date === targetDateStr || (svc.date && svc.date.startsWith(targetDateStr.split(' ')[0]))) {
-                if (svc.porteiroPrincipal) assignedNames.add(svc.porteiroPrincipal.trim().toLowerCase());
-                if (svc.porteiroLateral) assignedNames.add(svc.porteiroLateral.trim().toLowerCase());
-                if (svc.auxiliarPrincipal) assignedNames.add(svc.auxiliarPrincipal.trim().toLowerCase());
-                if (svc.auxiliarLateral) assignedNames.add(svc.auxiliarLateral.trim().toLowerCase());
-            }
-        });
-    }
-
-    return Array.from(assignedNames);
+function renderInfo() {
+    $('church').textContent = `${state.info.neighborhood}, ${state.info.city}`;
+    $('setting-name').value = state.info.name;
+    $('setting-city').value = state.info.city;
+    $('setting-neighborhood').value = state.info.neighborhood;
+    $('setting-code').value = accessCode;
+    $('admin-settings').hidden = !isAdmin;
 }
 
-function getAssignedSomForDate(month, year, date) {
-    const assignedNames = new Set();
-    const targetDateStr = formatDate(date);
-    const targetDayStr = date.toDateString();
-
-    // 1. Check DOM elements in Som form
-    const services = getServiceDays(month, year);
-    services.forEach((service, index) => {
-        if (service.date.toDateString() === targetDayStr) {
-            const serviceId = `som-${year}-${month}-${index}`;
-            const el = document.getElementById(`som-operador-${serviceId}`);
-            if (el && el.value) {
-                assignedNames.add(el.value.trim().toLowerCase());
-            }
-        }
-    });
-
-    // 2. Check saved Som schedule for this month/year in somSchedulesCache
-    const somSchedules = getSomSchedules();
-    const saved = somSchedules.find(s => s.month === month && s.year === year);
-    if (saved && saved.services) {
-        saved.services.forEach(svc => {
-            if (svc.date === targetDateStr || (svc.date && svc.date.startsWith(targetDateStr.split(' ')[0]))) {
-                if (svc.operadorSom) assignedNames.add(svc.operadorSom.trim().toLowerCase());
-                if (svc.somPrincipal) assignedNames.add(svc.somPrincipal.trim().toLowerCase());
-                if (svc.somAuxiliar) assignedNames.add(svc.somAuxiliar.trim().toLowerCase());
-            }
-        });
-    }
-
-    return Array.from(assignedNames);
+async function saveInfo(event) {
+    event.preventDefault();
+    const info = {
+        name: $('setting-name').value.trim(),
+        city: $('setting-city').value.trim(),
+        neighborhood: $('setting-neighborhood').value.trim()
+    };
+    if (!await busy(event.submitter, () => saveData('info', info))) return saveFailed();
+    state.info = info;
+    renderInfo();
+    toast('Dados da congregação salvos.');
 }
 
-// ========================================
-// AI SCHEDULER HELPER
-// ========================================
-
-function generateAISchedule() {
-    const month = parseInt(document.getElementById('month-select').value);
-    const year = parseInt(document.getElementById('year-select').value);
-
-    // Check if there are enough members
-    const members = getMembers();
-    if (members.porteiros.length < 2 || members.auxiliares.length < 2) {
-        alert('É necessário ter pelo menos 2 porteiros e 2 auxiliares cadastrados para usar a IA.');
-        return;
-    }
-
-    if (!confirm('A IA vai preencher a escala automaticamente respeitando as disponibilidades. Os dados atuais do formulário serão substituídos. Deseja continuar?')) {
-        return;
-    }
-
-    showLoading('IA está montando a escala...');
-
-    // Small delay to allow UI to render the loading state
-    setTimeout(() => {
-        try {
-            // ✅ CORREÇÃO 2: Buscar escala do mês anterior para balanceamento
-            let prevMonth = month - 1;
-            let prevYear = year;
-            if (prevMonth < 0) {
-                prevMonth = 11;
-                prevYear--;
-            }
-            const schedules = getSchedules();
-            const previousSchedule = schedules.filter(s => s.month === prevMonth && s.year === prevYear);
-
-            // Pass callback to check Som conflict on the same day
-            const getSomAssigned = (date) => getAssignedSomForDate(month, year, date);
-
-            const generatedSchedule = AI_SCHEDULER.generate(month, year, members, previousSchedule, getSomAssigned);
-
-            // Fill the form
-            generatedSchedule.forEach(item => {
-                const serviceId = `${year}-${month}-${item.serviceIndex}`;
-
-                // Construct ID for the select element
-                // item.role is like 'porteiroPrincipal', but ID uses 'porteiro-principal'
-                const selectId = item.role.replace(/([A-Z])/g, "-$1").toLowerCase() + '-' + serviceId;
-
-                const selectEl = document.getElementById(selectId);
-                if (selectEl) {
-                    selectEl.value = item.member.name;
-                }
-            });
-
-            hideLoading();
-            alert('Escala preenchida com sucesso! Verifique os resultados e salve.');
-        } catch (error) {
-            console.error(error);
-            hideLoading();
-            alert('Erro ao gerar escala: ' + error.message);
-        }
-    }, 500);
+async function saveCode(event) {
+    event.preventDefault();
+    const code = $('setting-code').value.trim();
+    if (!await busy(event.submitter, () => saveGlobalAccessCode(code))) return saveFailed();
+    accessCode = code;
+    toast('Código de acesso trocado.');
 }
 
-// ========================================
-// PDF GENERATION
-// ========================================
-
-function generatePDF() {
-    const month = parseInt(document.getElementById('month-select').value);
-    const year = parseInt(document.getElementById('year-select').value);
-
-    generatePDFForSchedule(month, year);
-}
-
-// Botão para gerar PDF de Porteiros
-function generatePDFPorteirosBtn() {
-    const month = parseInt(document.getElementById('month-select').value);
-    const year = parseInt(document.getElementById('year-select').value);
-
-    const schedules = getSchedules();
-    const schedule = schedules.find(s => s.month === month && s.year === year);
-
-    if (!schedule) {
-        alert('Salve a escala antes de gerar o PDF.');
-        return;
-    }
-
-    generatePDFPorteiros(month, year, schedule);
-}
-
-// Botão para gerar PDF de Auxiliares
-function generatePDFAuxiliaresBtn() {
-    const month = parseInt(document.getElementById('month-select').value);
-    const year = parseInt(document.getElementById('year-select').value);
-
-    const schedules = getSchedules();
-    const schedule = schedules.find(s => s.month === month && s.year === year);
-
-    if (!schedule) {
-        alert('Salve a escala antes de gerar o PDF.');
-        return;
-    }
-
-    generatePDFAuxiliares(month, year, schedule);
-}
-
-function generatePDFForSchedule(month, year) {
-    const schedules = getSchedules();
-    const schedule = schedules.find(s => s.month === month && s.year === year);
-
-    if (!schedule) {
-        // Try to get current form data
-        saveSchedule();
-        return;
-    }
-
-    // Gerar os dois PDFs separados
-    generatePDFPorteiros(month, year, schedule);
-
-    // Pequeno delay para evitar problemas de popup blocker
-    setTimeout(() => {
-        generatePDFAuxiliares(month, year, schedule);
-    }, 500);
-}
-
-// PDF para IRMÃOS (Porteiros)
-function generatePDFPorteiros(month, year, schedule) {
-    const { jsPDF } = window.jspdf;
-    const doc = new jsPDF('portrait', 'mm', 'a4');
-
-    // Separar serviços: Domingo Manhã vs outros cultos
-    const morningServices = schedule.services.filter(s => s.type.includes('Manhã'));
-    const regularServices = schedule.services.filter(s => !s.type.includes('Manhã'));
-
-    // Header
-    doc.setFillColor(30, 64, 175);
-    doc.rect(0, 0, 210, 30, 'F');
-
-    doc.setTextColor(255, 255, 255);
-    doc.setFontSize(18);
-    doc.setFont('helvetica', 'bold');
-    doc.text('Congregação Cristã no Brasil', 105, 12, { align: 'center' });
-
-    doc.setFontSize(12);
-    doc.setFont('helvetica', 'normal');
-    doc.text(`${CHURCH_INFO.city} - ${CHURCH_INFO.neighborhood}`, 105, 20, { align: 'center' });
-
-    doc.setFontSize(10);
-    doc.text(`Escala dos Irmãos (Porteiros) - ${MONTH_NAMES[month]} ${year}`, 105, 27, { align: 'center' });
-
-    let currentY = 40;
-
-    // TABELA 1: Cultos Regulares (Quarta e Domingo Noite)
-    if (regularServices.length > 0) {
-        doc.setTextColor(30, 64, 175);
-        doc.setFontSize(12);
-        doc.setFont('helvetica', 'bold');
-        doc.text('CULTOS REGULARES (Quarta e Domingo Noite)', 15, currentY);
-        currentY += 5;
-
-        const headers = [['Data', 'Culto', 'Porteiro Principal', 'Porteiro Lateral']];
-        const data = regularServices.map(service => [
-            service.date,
-            service.type,
-            service.porteiroPrincipal || '-',
-            service.porteiroLateral || '-'
-        ]);
-
-        doc.autoTable({
-            startY: currentY,
-            head: headers,
-            body: data,
-            theme: 'grid',
-            headStyles: {
-                fillColor: [30, 64, 175],
-                textColor: [255, 255, 255],
-                fontStyle: 'bold',
-                halign: 'center',
-                fontSize: 9
-            },
-            bodyStyles: {
-                fontSize: 9,
-                halign: 'center'
-            },
-            columnStyles: {
-                0: { cellWidth: 40 },
-                1: { cellWidth: 55 },
-                2: { cellWidth: 47 },
-                3: { cellWidth: 47 }
-            },
-            margin: { left: 10, right: 10 }
-        });
-
-        currentY = doc.lastAutoTable.finalY + 15;
-    }
-
-    // TABELA 2: Domingo Manhã
-    if (morningServices.length > 0) {
-        doc.setTextColor(30, 64, 175);
-        doc.setFontSize(12);
-        doc.setFont('helvetica', 'bold');
-        doc.text('DOMINGO MANHA (Jovens/Criancas)', 15, currentY);
-        currentY += 5;
-
-        const morningHeaders = [['Data', 'Porteiro Principal', 'Porteiro Lateral']];
-        const morningData = morningServices.map(service => [
-            service.date,
-            service.porteiroPrincipal || '-',
-            service.porteiroLateral || '-'
-        ]);
-
-        doc.autoTable({
-            startY: currentY,
-            head: morningHeaders,
-            body: morningData,
-            theme: 'grid',
-            headStyles: {
-                fillColor: [30, 64, 175],
-                textColor: [255, 255, 255],
-                fontStyle: 'bold',
-                halign: 'center',
-                fontSize: 9
-            },
-            bodyStyles: {
-                fontSize: 9,
-                halign: 'center'
-            },
-            columnStyles: {
-                0: { cellWidth: 50 },
-                1: { cellWidth: 70 },
-                2: { cellWidth: 70 }
-            },
-            margin: { left: 10, right: 10 }
-        });
-    }
-
-    // Footer
-    const pageHeight = doc.internal.pageSize.height;
-    doc.setTextColor(100, 100, 100);
-    doc.setFontSize(8);
-    doc.text(
-        `Gerado em ${new Date().toLocaleDateString('pt-BR')} às ${new Date().toLocaleTimeString('pt-BR')}`,
-        105,
-        pageHeight - 10,
-        { align: 'center' }
-    );
-
-    // Save
-    const fileName = `Escala_Porteiros_${MONTH_NAMES[month]}_${year}.pdf`;
-
+async function handleRestore() {
+    if (!await ask('Restaurar dados da versão antiga?',
+        'Todos os membros e escalas que estão na sua conta hoje serão substituídos pelos antigos.', 'Restaurar', true)) return;
     try {
-        const pdfBlob = doc.output('blob');
-        const pdfUrl = URL.createObjectURL(pdfBlob);
-        const newWindow = window.open(pdfUrl, '_blank');
-
-        if (!newWindow) {
-            const link = document.createElement('a');
-            link.href = pdfUrl;
-            link.download = fileName;
-            link.target = '_blank';
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
-        }
-
-        setTimeout(() => URL.revokeObjectURL(pdfUrl), 30000);
+        if (!await restorePreviousData()) return toast('Não há dados antigos para restaurar.', true);
     } catch (error) {
-        console.error('Erro ao gerar PDF de Porteiros:', error);
+        console.error(error);
+        return toast('Não foi possível restaurar. Verifique a conexão.', true);
     }
+    await openApp();
+    toast('Dados restaurados.');
 }
 
-// PDF para IRMÃS (Auxiliares da Porta)
-function generatePDFAuxiliares(month, year, schedule) {
-    const { jsPDF } = window.jspdf;
-    const doc = new jsPDF('portrait', 'mm', 'a4');
-
-    // Separar serviços: Domingo Manhã vs outros cultos
-    const morningServices = schedule.services.filter(s => s.type.includes('Manhã'));
-    const regularServices = schedule.services.filter(s => !s.type.includes('Manhã'));
-
-    // Header
-    doc.setFillColor(199, 21, 133);
-    doc.rect(0, 0, 210, 30, 'F');
-
-    doc.setTextColor(255, 255, 255);
-    doc.setFontSize(18);
-    doc.setFont('helvetica', 'bold');
-    doc.text('Congregação Cristã no Brasil', 105, 12, { align: 'center' });
-
-    doc.setFontSize(12);
-    doc.setFont('helvetica', 'normal');
-    doc.text(`${CHURCH_INFO.city} - ${CHURCH_INFO.neighborhood}`, 105, 20, { align: 'center' });
-
-    doc.setFontSize(10);
-    doc.text(`Escala das Irmãs (Auxiliares da Porta) - ${MONTH_NAMES[month]} ${year}`, 105, 27, { align: 'center' });
-
-    let currentY = 40;
-
-    // TABELA 1: Cultos Regulares (Quarta e Domingo Noite)
-    if (regularServices.length > 0) {
-        doc.setTextColor(199, 21, 133);
-        doc.setFontSize(12);
-        doc.setFont('helvetica', 'bold');
-        doc.text('CULTOS REGULARES (Quarta e Domingo Noite)', 15, currentY);
-        currentY += 5;
-
-        const headers = [['Data', 'Culto', 'Auxiliar Principal', 'Auxiliar Lateral']];
-        const data = regularServices.map(service => [
-            service.date,
-            service.type,
-            service.auxiliarPrincipal || '-',
-            service.auxiliarLateral || '-'
-        ]);
-
-        doc.autoTable({
-            startY: currentY,
-            head: headers,
-            body: data,
-            theme: 'grid',
-            headStyles: {
-                fillColor: [199, 21, 133],
-                textColor: [255, 255, 255],
-                fontStyle: 'bold',
-                halign: 'center',
-                fontSize: 9
-            },
-            bodyStyles: {
-                fontSize: 9,
-                halign: 'center',
-                fillColor: [255, 240, 245]
-            },
-            columnStyles: {
-                0: { cellWidth: 40 },
-                1: { cellWidth: 55 },
-                2: { cellWidth: 47 },
-                3: { cellWidth: 47 }
-            },
-            margin: { left: 10, right: 10 }
-        });
-
-        currentY = doc.lastAutoTable.finalY + 15;
-    }
-
-    // TABELA 2: Domingo Manhã
-    if (morningServices.length > 0) {
-        doc.setTextColor(199, 21, 133);
-        doc.setFontSize(12);
-        doc.setFont('helvetica', 'bold');
-        doc.text('DOMINGO MANHA (Jovens/Criancas)', 15, currentY);
-        currentY += 5;
-
-        const morningHeaders = [['Data', 'Auxiliar Principal', 'Auxiliar Lateral']];
-        const morningData = morningServices.map(service => [
-            service.date,
-            service.auxiliarPrincipal || '-',
-            service.auxiliarLateral || '-'
-        ]);
-
-        doc.autoTable({
-            startY: currentY,
-            head: morningHeaders,
-            body: morningData,
-            theme: 'grid',
-            headStyles: {
-                fillColor: [199, 21, 133],
-                textColor: [255, 255, 255],
-                fontStyle: 'bold',
-                halign: 'center',
-                fontSize: 9
-            },
-            bodyStyles: {
-                fontSize: 9,
-                halign: 'center',
-                fillColor: [255, 240, 245]
-            },
-            columnStyles: {
-                0: { cellWidth: 50 },
-                1: { cellWidth: 70 },
-                2: { cellWidth: 70 }
-            },
-            margin: { left: 10, right: 10 }
-        });
-    }
-
-    // Footer
-    const pageHeight = doc.internal.pageSize.height;
-    doc.setTextColor(100, 100, 100);
-    doc.setFontSize(8);
-    doc.text(
-        `Gerado em ${new Date().toLocaleDateString('pt-BR')} às ${new Date().toLocaleTimeString('pt-BR')}`,
-        105,
-        pageHeight - 10,
-        { align: 'center' }
-    );
-
-    // Save
-    const fileName = `Escala_Auxiliares_${MONTH_NAMES[month]}_${year}.pdf`;
-
-    try {
-        const pdfBlob = doc.output('blob');
-        const pdfUrl = URL.createObjectURL(pdfBlob);
-        const newWindow = window.open(pdfUrl, '_blank');
-
-        if (!newWindow) {
-            const link = document.createElement('a');
-            link.href = pdfUrl;
-            link.download = fileName;
-            link.target = '_blank';
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
-        }
-
-        setTimeout(() => URL.revokeObjectURL(pdfUrl), 30000);
-    } catch (error) {
-        console.error('Erro ao gerar PDF de Auxiliares:', error);
-    }
-}
-
-
-// ========================================
-// DASHBOARD
-// ========================================
-
-function updateDashboard() {
-    const members = getMembers();
-    const schedules = getSchedules();
-    const somSchedules = getSomSchedules();
-    const brigadistaSchedules = getBrigadistaSchedules();
-
-    const porteirosEl = document.getElementById('total-porteiros');
-    const auxiliaresEl = document.getElementById('total-auxiliares');
-    const somEl = document.getElementById('total-som');
-    const brigadistaEl = document.getElementById('total-brigadista');
-    const escalasEl = document.getElementById('total-escalas');
-
-    if (porteirosEl) porteirosEl.textContent = members.porteiros.length;
-    if (auxiliaresEl) auxiliaresEl.textContent = members.auxiliares.length;
-    if (somEl) somEl.textContent = (members.som || []).length;
-    if (brigadistaEl) brigadistaEl.textContent = (members.brigadista_irmao || []).length + (members.brigadista_irma || []).length;
-
-    // Total de escalas = Porteiros + Som + Brigadista
-    const totalEscalas = schedules.length + somSchedules.length + brigadistaSchedules.length;
-    if (escalasEl) escalasEl.textContent = totalEscalas;
-}
-
-function updateNextServices() {
-    const list = document.getElementById('next-services-list');
-    if (!list) return;
-
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    const nextServices = [];
-
-    // Get next 5 services
-    for (let i = 0; i < 14 && nextServices.length < 5; i++) {
-        const date = new Date(today);
-        date.setDate(date.getDate() + i);
-
-        const dayOfWeek = date.getDay();
-
-        if (dayOfWeek === 3) { // Wednesday
-            nextServices.push({
-                date: date,
-                type: 'Quarta - Noite'
-            });
-        }
-
-        if (dayOfWeek === 0) { // Sunday
-            nextServices.push({
-                date: date,
-                type: 'Domingo - Manhã'
-            });
-            nextServices.push({
-                date: date,
-                type: 'Domingo - Noite'
-            });
-        }
-    }
-
-    list.innerHTML = nextServices.slice(0, 5).map(service => `
-        <div class="service-item">
-            <span class="service-date">${formatDate(service.date)}</span>
-            <span class="service-type">${service.type}</span>
-        </div>
-    `).join('');
-}
-
-// ========================================
-// SOM SCHEDULE MANAGEMENT
-// ========================================
-
-function getSomSchedules() {
-    return somSchedulesCache;
-}
-
-async function saveSomSchedulesData(schedules) {
-    somSchedulesCache = schedules;
-    await saveSomSchedulesToDb(schedules);
-}
-
-function setupSomYearSelector() {
-    const yearSelect = document.getElementById('som-year-select');
-    if (!yearSelect) return;
-
-    const currentYear = new Date().getFullYear();
-    for (let year = currentYear - 1; year <= currentYear + 5; year++) {
-        yearSelect.innerHTML += `<option value="${year}">${year}</option>`;
-    }
-}
-
-function setSomCurrentMonthYear() {
-    const now = new Date();
-    const monthSelect = document.getElementById('som-month-select');
-    const yearSelect = document.getElementById('som-year-select');
-
-    if (monthSelect) monthSelect.value = now.getMonth();
-    if (yearSelect) yearSelect.value = now.getFullYear();
-}
-
-function generateSomScheduleForm() {
-    const month = parseInt(document.getElementById('som-month-select').value);
-    const year = parseInt(document.getElementById('som-year-select').value);
-
-    const members = getMembers();
-    const somMembers = members.som || [];
-
-    if (somMembers.length < 1) {
-        alert('É necessário ter pelo menos 1 operador de som cadastrado para gerar a escala.');
-        return;
-    }
-
-    const services = getServiceDays(month, year);
-
-    // Update title
-    document.getElementById('som-schedule-title').textContent = `Escala de Som - ${MONTH_NAMES[month]} ${year}`;
-
-    // Generate table rows
-    const tbody = document.getElementById('som-schedule-body');
-    tbody.innerHTML = '';
-
-    // Check if there's a saved schedule for this month
-    const schedules = getSomSchedules();
-    const existingSchedule = schedules.find(s => s.month === month && s.year === year);
-
-    services.forEach((service, index) => {
-        const dateStr = formatDate(service.date);
-        const serviceId = `som-${year}-${month}-${index}`;
-
-        // Get saved values if exist
-        let savedData = null;
-        if (existingSchedule) {
-            savedData = existingSchedule.services.find(s => s.serviceId === serviceId);
-        }
-
-        const row = document.createElement('tr');
-        row.className = service.cssClass;
-        row.innerHTML = `
-            <td class="date-cell">${dateStr}</td>
-            <td class="culto-cell">${service.type}</td>
-            <td>${createMemberSelect('som-operador', serviceId, somMembers, savedData?.operadorSom)}</td>
-        `;
-
-        tbody.appendChild(row);
-    });
-
-    // Show the form
-    document.getElementById('som-schedule-form-container').style.display = 'block';
-}
-
-async function saveSomSchedule() {
-    const month = parseInt(document.getElementById('som-month-select').value);
-    const year = parseInt(document.getElementById('som-year-select').value);
-
-    showLoading('Salvando escala de som...');
-
-    const rows = document.querySelectorAll('#som-schedule-body tr');
-    const servicesData = [];
-
-    rows.forEach((row, index) => {
-        const serviceId = `som-${year}-${month}-${index}`;
-        const dateCell = row.querySelector('.date-cell').textContent;
-        const cultoCell = row.querySelector('.culto-cell').textContent;
-
-        servicesData.push({
-            serviceId: serviceId,
-            date: dateCell,
-            type: cultoCell,
-            operadorSom: document.getElementById(`som-operador-${serviceId}`)?.value || ''
-        });
-    });
-
-    const schedules = getSomSchedules();
-
-    // Remove existing schedule for this month if any
-    const existingIndex = schedules.findIndex(s => s.month === month && s.year === year);
-    if (existingIndex !== -1) {
-        schedules.splice(existingIndex, 1);
-    }
-
-    // Add new schedule
-    schedules.push({
-        id: Date.now(),
-        month: month,
-        year: year,
-        monthName: MONTH_NAMES[month],
-        services: servicesData,
-        createdAt: new Date().toISOString()
-    });
-
-    await saveSomSchedulesData(schedules);
-    loadSomSchedules();
-
-    hideLoading();
-    alert('Escala de som salva com sucesso!');
-}
-
-function loadSomSchedules() {
-    const schedules = getSomSchedules();
-    const list = document.getElementById('saved-som-schedules-list');
-    const empty = document.getElementById('som-schedules-empty');
-
-    if (!list) return;
-
-    list.innerHTML = '';
-
-    if (schedules.length === 0) {
-        empty.style.display = 'block';
-    } else {
-        empty.style.display = 'none';
-
-        // Sort by year and month descending
-        schedules.sort((a, b) => {
-            if (a.year !== b.year) return b.year - a.year;
-            return b.month - a.month;
-        });
-
-        schedules.forEach(schedule => {
-            list.innerHTML += `
-                <div class="schedule-item">
-                    <div class="schedule-item-info">
-                        <span class="schedule-item-icon">🎤</span>
-                        <span class="schedule-item-name">${schedule.monthName} ${schedule.year}</span>
-                    </div>
-                    <div class="schedule-item-actions">
-                        <button class="btn-secondary" onclick="loadSavedSomSchedule(${schedule.month}, ${schedule.year})">
-                            📝 Editar
-                        </button>
-                        <button class="btn-primary" onclick="generateSomPDFForSchedule(${schedule.month}, ${schedule.year})">
-                            📄 PDF
-                        </button>
-                        <button class="btn-danger" onclick="deleteSomSchedule(${schedule.id})">
-                            🗑️
-                        </button>
-                    </div>
-                </div>
-            `;
-        });
-    }
-}
-
-function loadSavedSomSchedule(month, year) {
-    document.getElementById('som-month-select').value = month;
-    document.getElementById('som-year-select').value = year;
-    generateSomScheduleForm();
-}
-
-async function deleteSomSchedule(id) {
-    if (!confirm('Tem certeza que deseja excluir esta escala de som?')) {
-        return;
-    }
-
-    showLoading('Excluindo...');
-
-    let schedules = getSomSchedules();
-    schedules = schedules.filter(s => s.id !== id);
-    await saveSomSchedulesData(schedules);
-    loadSomSchedules();
-
-    hideLoading();
-}
-
-function generateSomPDF() {
-    const month = parseInt(document.getElementById('som-month-select').value);
-    const year = parseInt(document.getElementById('som-year-select').value);
-    generateSomPDFForSchedule(month, year);
-}
-
-function generateSomPDFForSchedule(month, year) {
-    const schedules = getSomSchedules();
-    const schedule = schedules.find(s => s.month === month && s.year === year);
-
-    if (!schedule) {
-        saveSomSchedule();
-        return;
-    }
-
-    const { jsPDF } = window.jspdf;
-    const doc = new jsPDF('landscape', 'mm', 'a4');
-
-    // Separar serviços: Domingo Manhã vs outros cultos
-    const morningServices = schedule.services.filter(s => s.type.includes('Manhã'));
-    const regularServices = schedule.services.filter(s => !s.type.includes('Manhã'));
-
-    // Header
-    doc.setFillColor(75, 0, 130); // Roxo
-    doc.rect(0, 0, 297, 30, 'F');
-
-    doc.setTextColor(255, 255, 255);
-    doc.setFontSize(18);
-    doc.setFont('helvetica', 'bold');
-    doc.text('Congregação Cristã no Brasil', 148.5, 12, { align: 'center' });
-
-    doc.setFontSize(12);
-    doc.setFont('helvetica', 'normal');
-    doc.text(`${CHURCH_INFO.city} - ${CHURCH_INFO.neighborhood}`, 148.5, 20, { align: 'center' });
-
-    doc.setFontSize(10);
-    doc.text(`Escala de Operadores de Som - ${MONTH_NAMES[month]} ${year}`, 148.5, 27, { align: 'center' });
-
-    let currentY = 40;
-
-    // TABELA 1: Cultos Noturnos (Quarta e Domingo Noite)
-    if (regularServices.length > 0) {
-        doc.setTextColor(75, 0, 130);
-        doc.setFontSize(12);
-        doc.setFont('helvetica', 'bold');
-        doc.text('CULTOS NOTURNOS (Quarta e Domingo Noite)', 15, currentY);
-        currentY += 5;
-
-        const regularHeaders = [['Data', 'Culto', 'Operador de Som']];
-        const regularData = regularServices.map(service => [
-            service.date,
-            service.type,
-            service.operadorSom || '-'
-        ]);
-
-        doc.autoTable({
-            startY: currentY,
-            head: regularHeaders,
-            body: regularData,
-            theme: 'grid',
-            headStyles: {
-                fillColor: [75, 0, 130],
-                textColor: [255, 255, 255],
-                fontStyle: 'bold',
-                halign: 'center',
-                fontSize: 10
-            },
-            bodyStyles: {
-                fontSize: 10,
-                halign: 'center'
-            },
-            columnStyles: {
-                0: { cellWidth: 60 },
-                1: { cellWidth: 80 },
-                2: { cellWidth: 100 }
-            },
-            margin: { left: 15, right: 15 }
-        });
-
-        currentY = doc.lastAutoTable.finalY + 15;
-    }
-
-    // TABELA 2: Domingo Manhã
-    if (morningServices.length > 0) {
-        doc.setTextColor(75, 0, 130);
-        doc.setFontSize(12);
-        doc.setFont('helvetica', 'bold');
-        doc.text('DOMINGO MANHA (Jovens/Criancas)', 15, currentY);
-        currentY += 5;
-
-        const morningHeaders = [['Data', 'Operador de Som']];
-        const morningData = morningServices.map(service => [
-            service.date,
-            service.operadorSom || '-'
-        ]);
-
-        doc.autoTable({
-            startY: currentY,
-            head: morningHeaders,
-            body: morningData,
-            theme: 'grid',
-            headStyles: {
-                fillColor: [75, 0, 130],
-                textColor: [255, 255, 255],
-                fontStyle: 'bold',
-                halign: 'center',
-                fontSize: 10
-            },
-            bodyStyles: {
-                fontSize: 10,
-                halign: 'center'
-            },
-            columnStyles: {
-                0: { cellWidth: 100 },
-                1: { cellWidth: 140 }
-            },
-            margin: { left: 15, right: 15 }
-        });
-    }
-
-    // Footer
-    const pageHeight = doc.internal.pageSize.height;
-    doc.setTextColor(100, 100, 100);
-    doc.setFontSize(8);
-    doc.text(
-        `Gerado em ${new Date().toLocaleDateString('pt-BR')} às ${new Date().toLocaleTimeString('pt-BR')}`,
-        148.5,
-        pageHeight - 10,
-        { align: 'center' }
-    );
-
-    // Save
-    const fileName = `Escala_Som_CCB_${MONTH_NAMES[month]}_${year}.pdf`;
-
-    try {
-        const pdfBlob = doc.output('blob');
-        const pdfUrl = URL.createObjectURL(pdfBlob);
-        const newWindow = window.open(pdfUrl, '_blank');
-
-        if (!newWindow) {
-            const link = document.createElement('a');
-            link.href = pdfUrl;
-            link.download = fileName;
-            link.target = '_blank';
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
-        }
-
-        setTimeout(() => URL.revokeObjectURL(pdfUrl), 30000);
-    } catch (error) {
-        console.error('Erro ao gerar PDF:', error);
-    }
-}
-
-// ========================================
-// AI SOM SCHEDULER
-// ========================================
-
-function generateAISomSchedule() {
-    const month = parseInt(document.getElementById('som-month-select').value);
-    const year = parseInt(document.getElementById('som-year-select').value);
-
-    const members = getMembers();
-    const somMembers = members.som || [];
-
-    if (somMembers.length < 1) {
-        alert('É necessário ter pelo menos 1 operador de som cadastrado para usar a IA.');
-        return;
-    }
-
-    if (!confirm('A IA vai preencher a escala automaticamente respeitando as disponibilidades. Os dados atuais do formulário serão substituídos. Deseja continuar?')) {
-        return;
-    }
-
-    showLoading('IA está montando a escala de som...');
-
-    setTimeout(() => {
-        try {
-            const services = getServiceDays(month, year);
-
-            // Usage counter for load balancing
-            const usageCount = {};
-            somMembers.forEach(m => { usageCount[m.id] = 0; });
-
-            // ✅ CORREÇÃO 6a: Considerar mês anterior para balanceamento
-            let prevMonth = month - 1;
-            let prevYear = year;
-            if (prevMonth < 0) { prevMonth = 11; prevYear--; }
-            const prevSomSchedules = getSomSchedules().filter(s => s.month === prevMonth && s.year === prevYear);
-            if (prevSomSchedules.length > 0) {
-                const nameToId = {};
-                somMembers.forEach(m => { nameToId[m.name] = m.id; });
-                prevSomSchedules.forEach(entry => {
-                    if (entry.somOperador && nameToId[entry.somOperador] !== undefined) {
-                        usageCount[nameToId[entry.somOperador]] += 0.5;
-                    }
-                });
-            }
-
-            // Track assignments for consecutive check
-            const assignments = []; // [{serviceIndex, memberId}]
-
-            services.forEach((service, index) => {
-                const serviceId = `som-${year}-${month}-${index}`;
-                const isWednesday = service.date.getDay() === 3;
-                const isSundayMorning = service.date.getDay() === 0 && service.type.includes('Manhã');
-                const isSundayNight = service.date.getDay() === 0 && !service.type.includes('Manhã');
-
-                // ✅ Buscar nomes escalados como Porteiro no mesmo dia
-                const porteiroNamesOnDay = getAssignedPorteirosForDate(month, year, service.date);
-
-                // ✅ Filtro inteligente com disponibilidade, oncePerMonth e conflito de Porteiro no mesmo dia
-                let availableWithoutPorteiro = somMembers.filter(m => {
-                    // Excluir se escalado como Porteiro no mesmo dia
-                    if (porteiroNamesOnDay.includes(m.name.trim().toLowerCase())) return false;
-
-                    // Disponibilidade: sem availability = indisponível
-                    if (!m.availability) return false;
-                    if (isWednesday && !m.availability.wednesday) return false;
-                    if (isSundayMorning && !m.availability.sunday_morning) return false;
-                    if (isSundayNight && !m.availability.sunday_night) return false;
-                    // oncePerMonth como exclusão absoluta
-                    if (m.oncePerMonth && usageCount[m.id] >= 1) return false;
-                    return true;
-                });
-
-                // Tentar sem consecutivo
-                let withoutConsecutive = availableWithoutPorteiro;
-                if (index > 0) {
-                    const prevAssigned = assignments.filter(a => a.serviceIndex === index - 1);
-                    withoutConsecutive = availableWithoutPorteiro.filter(m => {
-                        return !prevAssigned.some(a => a.memberId === m.id);
-                    });
-                }
-
-                // Hierarquia de fallback:
-                // 1. Sem conflito de porteiro + sem consecutivo
-                // 2. Sem conflito de porteiro (permitindo consecutivo)
-                // 3. Fallback permitindo conflito de porteiro caso não haja outro operador
-                let pool = withoutConsecutive;
-                if (pool.length === 0) pool = availableWithoutPorteiro;
-                if (pool.length === 0) {
-                    pool = somMembers.filter(m => {
-                        if (!m.availability) return false;
-                        if (isWednesday && !m.availability.wednesday) return false;
-                        if (isSundayMorning && !m.availability.sunday_morning) return false;
-                        if (isSundayNight && !m.availability.sunday_night) return false;
-                        if (m.oncePerMonth && usageCount[m.id] >= 1) return false;
-                        return true;
-                    });
-                }
-
-                if (pool.length > 0) {
-                    // Shuffle and sort by usage (least used first)
-                    pool.sort(() => Math.random() - 0.5);
-                    pool.sort((a, b) => (usageCount[a.id] || 0) - (usageCount[b.id] || 0));
-
-                    const selected = pool[0];
-                    usageCount[selected.id]++;
-                    assignments.push({ serviceIndex: index, memberId: selected.id });
-
-                    const selectEl = document.getElementById(`som-operador-${serviceId}`);
-                    if (selectEl) {
-                        selectEl.value = selected.name;
-                    }
-                }
-            });
-
-            hideLoading();
-            alert('Escala de som preenchida com sucesso! Verifique os resultados e salve.');
-        } catch (error) {
-            console.error(error);
-            hideLoading();
-            alert('Erro ao gerar escala de som: ' + error.message);
-        }
-    }, 500);
-}
-
-// ========================================
-// BRIGADISTA SCHEDULE MANAGEMENT
-// ========================================
-
-function getBrigadistaSchedules() {
-    return brigadistaSchedulesCache;
-}
-
-async function saveBrigadistaSchedulesData(schedules) {
-    brigadistaSchedulesCache = schedules;
-    await saveBrigadistaSchedulesToDb(schedules);
-}
-
-function setupBrigadistaYearSelector() {
-    const yearSelect = document.getElementById('brigadista-year-select');
-    if (!yearSelect) return;
-
-    const currentYear = new Date().getFullYear();
-    for (let year = currentYear - 1; year <= currentYear + 5; year++) {
-        yearSelect.innerHTML += `<option value="${year}">${year}</option>`;
-    }
-}
-
-function setBrigadistaCurrentMonthYear() {
-    const now = new Date();
-    const monthSelect = document.getElementById('brigadista-month-select');
-    const yearSelect = document.getElementById('brigadista-year-select');
-
-    if (monthSelect) monthSelect.value = now.getMonth();
-    if (yearSelect) yearSelect.value = now.getFullYear();
-}
-
-function generateBrigadistaScheduleForm() {
-    const month = parseInt(document.getElementById('brigadista-month-select').value);
-    const year = parseInt(document.getElementById('brigadista-year-select').value);
-
-    const members = getMembers();
-    const brigadistaIrmaoMembers = members.brigadista_irmao || [];
-    const brigadistaIrmaMembers = members.brigadista_irma || [];
-
-    if (brigadistaIrmaoMembers.length < 1 && brigadistaIrmaMembers.length < 1) {
-        alert('É necessário ter pelo menos 1 brigadista (irmão ou irmã) cadastrado para gerar a escala.');
-        return;
-    }
-
-    const services = getServiceDays(month, year);
-
-    document.getElementById('brigadista-schedule-title').textContent = `Escala de Brigadistas - ${MONTH_NAMES[month]} ${year}`;
-
-    const tbody = document.getElementById('brigadista-schedule-body');
-    tbody.innerHTML = '';
-
-    const schedules = getBrigadistaSchedules();
-    const existingSchedule = schedules.find(s => s.month === month && s.year === year);
-
-    services.forEach((service, index) => {
-        const dateStr = formatDate(service.date);
-        const serviceId = `${year}-${month}-${index}`;
-
-        let savedData = null;
-        if (existingSchedule) {
-            savedData = existingSchedule.services.find(s => s.serviceId === serviceId);
-        }
-
-        const row = document.createElement('tr');
-        row.className = service.cssClass;
-        row.innerHTML = `
-            <td class="date-cell">${dateStr}</td>
-            <td class="culto-cell">${service.type}</td>
-            <td>${createMemberSelect('brigadista-irmao', serviceId, brigadistaIrmaoMembers, savedData?.brigadistaIrmao)}</td>
-            <td>${createMemberSelect('brigadista-irma', serviceId, brigadistaIrmaMembers, savedData?.brigadistaIrma)}</td>
-        `;
-
-        tbody.appendChild(row);
-    });
-
-    document.getElementById('brigadista-schedule-form-container').style.display = 'block';
-}
-
-async function saveBrigadistaSchedule() {
-    const month = parseInt(document.getElementById('brigadista-month-select').value);
-    const year = parseInt(document.getElementById('brigadista-year-select').value);
-
-    showLoading('Salvando escala de brigadistas...');
-
-    const rows = document.querySelectorAll('#brigadista-schedule-body tr');
-    const servicesData = [];
-
-    rows.forEach((row, index) => {
-        const serviceId = `${year}-${month}-${index}`;
-        const dateCell = row.querySelector('.date-cell').textContent;
-        const cultoCell = row.querySelector('.culto-cell').textContent;
-
-        servicesData.push({
-            serviceId: serviceId,
-            date: dateCell,
-            type: cultoCell,
-            brigadistaIrmao: document.getElementById(`brigadista-irmao-${serviceId}`)?.value || '',
-            brigadistaIrma: document.getElementById(`brigadista-irma-${serviceId}`)?.value || ''
-        });
-    });
-
-    const schedules = getBrigadistaSchedules();
-
-    const existingIndex = schedules.findIndex(s => s.month === month && s.year === year);
-    if (existingIndex !== -1) {
-        schedules.splice(existingIndex, 1);
-    }
-
-    schedules.push({
-        id: Date.now(),
-        month: month,
-        year: year,
-        monthName: MONTH_NAMES[month],
-        services: servicesData,
-        createdAt: new Date().toISOString()
-    });
-
-    await saveBrigadistaSchedulesData(schedules);
-    loadBrigadistaSchedules();
-
-    hideLoading();
-    alert('Escala de brigadistas salva com sucesso!');
-}
-
-function loadBrigadistaSchedules() {
-    const schedules = getBrigadistaSchedules();
-    const list = document.getElementById('saved-brigadista-schedules-list');
-    const empty = document.getElementById('brigadista-schedules-empty');
-
-    if (!list) return;
-
-    list.innerHTML = '';
-
-    if (schedules.length === 0) {
-        empty.style.display = 'block';
-    } else {
-        empty.style.display = 'none';
-
-        schedules.sort((a, b) => {
-            if (a.year !== b.year) return b.year - a.year;
-            return b.month - a.month;
-        });
-
-        schedules.forEach(schedule => {
-            list.innerHTML += `
-                <div class="schedule-item">
-                    <div class="schedule-item-info">
-                        <span class="schedule-item-icon">🧯</span>
-                        <span class="schedule-item-name">${schedule.monthName} ${schedule.year}</span>
-                    </div>
-                    <div class="schedule-item-actions">
-                        <button class="btn-secondary" onclick="loadSavedBrigadistaSchedule(${schedule.month}, ${schedule.year})">
-                            📝 Editar
-                        </button>
-                        <button class="btn-primary" onclick="generateBrigadistaPDFForSchedule(${schedule.month}, ${schedule.year})">
-                            📄 PDF
-                        </button>
-                        <button class="btn-danger" onclick="deleteBrigadistaSchedule(${schedule.id})">
-                            🗑️
-                        </button>
-                    </div>
-                </div>
-            `;
-        });
-    }
-}
-
-function loadSavedBrigadistaSchedule(month, year) {
-    document.getElementById('brigadista-month-select').value = month;
-    document.getElementById('brigadista-year-select').value = year;
-    generateBrigadistaScheduleForm();
-}
-
-async function deleteBrigadistaSchedule(id) {
-    if (!confirm('Tem certeza que deseja excluir esta escala de brigadistas?')) {
-        return;
-    }
-
-    showLoading('Excluindo...');
-
-    let schedules = getBrigadistaSchedules();
-    schedules = schedules.filter(s => s.id !== id);
-    await saveBrigadistaSchedulesData(schedules);
-    loadBrigadistaSchedules();
-
-    hideLoading();
-}
-
-function generateBrigadistaPDF() {
-    const month = parseInt(document.getElementById('brigadista-month-select').value);
-    const year = parseInt(document.getElementById('brigadista-year-select').value);
-    generateBrigadistaPDFForSchedule(month, year);
-}
-
-function generateBrigadistaPDFForSchedule(month, year) {
-    const schedules = getBrigadistaSchedules();
-    const schedule = schedules.find(s => s.month === month && s.year === year);
-
-    if (!schedule) {
-        saveBrigadistaSchedule();
-        return;
-    }
-
-    const { jsPDF } = window.jspdf;
-    const doc = new jsPDF('portrait', 'mm', 'a4');
-
-    // Header
-    doc.setFillColor(220, 53, 69); // Vermelho
-    doc.rect(0, 0, 210, 30, 'F');
-
-    doc.setTextColor(255, 255, 255);
-    doc.setFontSize(16);
-    doc.setFont('helvetica', 'bold');
-    doc.text('Congregação Cristã no Brasil', 105, 10, { align: 'center' });
-
-    doc.setFontSize(11);
-    doc.setFont('helvetica', 'normal');
-    doc.text(`${CHURCH_INFO.city} - ${CHURCH_INFO.neighborhood}`, 105, 17, { align: 'center' });
-
-    doc.setFontSize(10);
-    doc.text(`Escala de Brigadistas - ${MONTH_NAMES[month]} ${year}`, 105, 24, { align: 'center' });
-
-    let currentY = 40;
-
-    // TABELA 1: Brigadistas (Irmãos)
-    const hasIrmaoData = schedule.services.some(s => s.brigadistaIrmao);
-    if (hasIrmaoData) {
-        doc.setTextColor(30, 64, 175);
-        doc.setFontSize(12);
-        doc.setFont('helvetica', 'bold');
-        doc.text('ESCALA DOS IRMAOS (Brigadistas)', 15, currentY);
-        currentY += 5;
-
-        const irmaoHeaders = [['Data', 'Culto', 'Brigadista (Irmão)']];
-        const irmaoData = schedule.services.map(service => [
-            service.date,
-            service.type,
-            service.brigadistaIrmao || '-'
-        ]);
-
-        doc.autoTable({
-            startY: currentY,
-            head: irmaoHeaders,
-            body: irmaoData,
-            theme: 'grid',
-            headStyles: {
-                fillColor: [30, 64, 175],
-                textColor: [255, 255, 255],
-                fontStyle: 'bold',
-                halign: 'center',
-                fontSize: 9
-            },
-            bodyStyles: {
-                fontSize: 9,
-                halign: 'center'
-            },
-            columnStyles: {
-                0: { cellWidth: 50 },
-                1: { cellWidth: 70 },
-                2: { cellWidth: 60 }
-            },
-            margin: { left: 15, right: 15 }
-        });
-
-        currentY = doc.lastAutoTable.finalY + 12;
-    }
-
-    // TABELA 2: Brigadistas (Irmãs)
-    const hasIrmaData = schedule.services.some(s => s.brigadistaIrma);
-    if (hasIrmaData) {
-        doc.setTextColor(199, 21, 133);
-        doc.setFontSize(12);
-        doc.setFont('helvetica', 'bold');
-        doc.text('ESCALA DAS IRMAS (Brigadistas)', 15, currentY);
-        currentY += 5;
-
-        const irmaHeaders = [['Data', 'Culto', 'Brigadista (Irmã)']];
-        const irmaData = schedule.services.map(service => [
-            service.date,
-            service.type,
-            service.brigadistaIrma || '-'
-        ]);
-
-        doc.autoTable({
-            startY: currentY,
-            head: irmaHeaders,
-            body: irmaData,
-            theme: 'grid',
-            headStyles: {
-                fillColor: [199, 21, 133],
-                textColor: [255, 255, 255],
-                fontStyle: 'bold',
-                halign: 'center',
-                fontSize: 9
-            },
-            bodyStyles: {
-                fontSize: 9,
-                halign: 'center',
-                fillColor: [255, 240, 245]
-            },
-            columnStyles: {
-                0: { cellWidth: 50 },
-                1: { cellWidth: 70 },
-                2: { cellWidth: 60 }
-            },
-            margin: { left: 15, right: 15 }
-        });
-    }
-
-    // Footer
-    const pageHeight = doc.internal.pageSize.height;
-    doc.setFontSize(8);
-    doc.setTextColor(100);
-    doc.text(
-        `Gerado em ${new Date().toLocaleDateString('pt-BR')} às ${new Date().toLocaleTimeString('pt-BR')}`,
-        105,
-        pageHeight - 10,
-        { align: 'center' }
-    );
-
-    // Save
-    const fileName = `Escala_Brigadistas_CCB_${MONTH_NAMES[month]}_${year}.pdf`;
-
-    try {
-        const pdfBlob = doc.output('blob');
-        const pdfUrl = URL.createObjectURL(pdfBlob);
-        const newWindow = window.open(pdfUrl, '_blank');
-
-        if (!newWindow) {
-            const link = document.createElement('a');
-            link.href = pdfUrl;
-            link.download = fileName;
-            link.target = '_blank';
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
-        }
-
-        setTimeout(() => URL.revokeObjectURL(pdfUrl), 30000);
-    } catch (error) {
-        console.error('Erro ao gerar PDF:', error);
-    }
-}
-
-// ========================================
-// AI BRIGADISTA SCHEDULER
-// ========================================
-
-function generateAIBrigadistaSchedule() {
-    const month = parseInt(document.getElementById('brigadista-month-select').value);
-    const year = parseInt(document.getElementById('brigadista-year-select').value);
-
-    const members = getMembers();
-    const brigadistaIrmaoMembers = members.brigadista_irmao || [];
-    const brigadistaIrmaMembers = members.brigadista_irma || [];
-
-    if (brigadistaIrmaoMembers.length < 1 && brigadistaIrmaMembers.length < 1) {
-        alert('É necessário ter pelo menos 1 brigadista (irmão ou irmã) cadastrado para usar a IA.');
-        return;
-    }
-
-    if (!confirm('A IA vai preencher a escala automaticamente respeitando as disponibilidades. Os dados atuais do formulário serão substituídos. Deseja continuar?')) {
-        return;
-    }
-
-    showLoading('IA está montando a escala de brigadistas...');
-
-    setTimeout(() => {
-        try {
-            const services = getServiceDays(month, year);
-
-            // Usage counters for load balancing
-            const irmaoUsage = {};
-            const irmaUsage = {};
-
-            brigadistaIrmaoMembers.forEach(m => { irmaoUsage[m.id] = 0; });
-            brigadistaIrmaMembers.forEach(m => { irmaUsage[m.id] = 0; });
-
-            // ✅ CORREÇÃO 6b: Considerar mês anterior para balanceamento
-            let prevMonth = month - 1;
-            let prevYear = year;
-            if (prevMonth < 0) { prevMonth = 11; prevYear--; }
-            const prevBrigSchedules = getBrigadistaSchedules().filter(s => s.month === prevMonth && s.year === prevYear);
-            if (prevBrigSchedules.length > 0) {
-                const irmaoNameToId = {};
-                const irmaNameToId = {};
-                brigadistaIrmaoMembers.forEach(m => { irmaoNameToId[m.name] = m.id; });
-                brigadistaIrmaMembers.forEach(m => { irmaNameToId[m.name] = m.id; });
-                prevBrigSchedules.forEach(entry => {
-                    if (entry.brigadistaIrmao && irmaoNameToId[entry.brigadistaIrmao] !== undefined) {
-                        irmaoUsage[irmaoNameToId[entry.brigadistaIrmao]] += 0.5;
-                    }
-                    if (entry.brigadistaIrma && irmaNameToId[entry.brigadistaIrma] !== undefined) {
-                        irmaUsage[irmaNameToId[entry.brigadistaIrma]] += 0.5;
-                    }
-                });
-            }
-
-            // Track assignments for consecutive check
-            const irmaoAssignments = [];
-            const irmaAssignments = [];
-
-            services.forEach((service, index) => {
-                const serviceId = `${year}-${month}-${index}`;
-                const isWednesday = service.date.getDay() === 3;
-                const isSundayMorning = service.date.getDay() === 0 && service.type.includes('Manhã');
-                const isSundayNight = service.date.getDay() === 0 && !service.type.includes('Manhã');
-
-                // ✅ CORREÇÃO 6b: Irmão com lógica inteligente
-                if (brigadistaIrmaoMembers.length > 0) {
-                    let availableIrmaos = brigadistaIrmaoMembers.filter(m => {
-                        if (!m.availability) return false;
-                        if (isWednesday && !m.availability.wednesday) return false;
-                        if (isSundayMorning && !m.availability.sunday_morning) return false;
-                        if (isSundayNight && !m.availability.sunday_night) return false;
-                        if (m.oncePerMonth && irmaoUsage[m.id] >= 1) return false;
-                        return true;
-                    });
-
-                    // Tentar sem consecutivo
-                    let withoutConsecutive = availableIrmaos;
-                    if (index > 0) {
-                        const prevAssigned = irmaoAssignments.filter(a => a.serviceIndex === index - 1);
-                        withoutConsecutive = availableIrmaos.filter(m => {
-                            return !prevAssigned.some(a => a.memberId === m.id);
-                        });
-                    }
-                    const pool = withoutConsecutive.length > 0 ? withoutConsecutive : availableIrmaos;
-
-                    if (pool.length > 0) {
-                        pool.sort(() => Math.random() - 0.5);
-                        pool.sort((a, b) => (irmaoUsage[a.id] || 0) - (irmaoUsage[b.id] || 0));
-
-                        const selected = pool[0];
-                        irmaoUsage[selected.id]++;
-                        irmaoAssignments.push({ serviceIndex: index, memberId: selected.id });
-
-                        const selectEl = document.getElementById(`brigadista-irmao-${serviceId}`);
-                        if (selectEl) {
-                            selectEl.value = selected.name;
-                        }
-                    }
-                }
-
-                // ✅ CORREÇÃO 6b: Irmã com lógica inteligente
-                if (brigadistaIrmaMembers.length > 0) {
-                    let availableIrmas = brigadistaIrmaMembers.filter(m => {
-                        if (!m.availability) return false;
-                        if (isWednesday && !m.availability.wednesday) return false;
-                        if (isSundayMorning && !m.availability.sunday_morning) return false;
-                        if (isSundayNight && !m.availability.sunday_night) return false;
-                        if (m.oncePerMonth && irmaUsage[m.id] >= 1) return false;
-                        return true;
-                    });
-
-                    // Tentar sem consecutivo
-                    let withoutConsecutive = availableIrmas;
-                    if (index > 0) {
-                        const prevAssigned = irmaAssignments.filter(a => a.serviceIndex === index - 1);
-                        withoutConsecutive = availableIrmas.filter(m => {
-                            return !prevAssigned.some(a => a.memberId === m.id);
-                        });
-                    }
-                    const pool = withoutConsecutive.length > 0 ? withoutConsecutive : availableIrmas;
-
-                    if (pool.length > 0) {
-                        pool.sort(() => Math.random() - 0.5);
-                        pool.sort((a, b) => (irmaUsage[a.id] || 0) - (irmaUsage[b.id] || 0));
-
-                        const selected = pool[0];
-                        irmaUsage[selected.id]++;
-                        irmaAssignments.push({ serviceIndex: index, memberId: selected.id });
-
-                        const selectEl = document.getElementById(`brigadista-irma-${serviceId}`);
-                        if (selectEl) {
-                            selectEl.value = selected.name;
-                        }
-                    }
-                }
-            });
-
-            hideLoading();
-            alert('Escala de brigadistas preenchida com sucesso! Verifique os resultados e salve.');
-        } catch (error) {
-            console.error(error);
-            hideLoading();
-            alert('Erro ao gerar escala de brigadistas: ' + error.message);
-        }
-    }, 500);
-}
-
-// ========================================
-// GLOBAL FUNCTIONS (for onclick handlers)
-// ========================================
-
-window.switchTab = switchTab;
-window.removeMember = removeMember;
-window.editMember = editMember;
-window.closeEditModal = closeEditModal;
-window.saveEditedMember = saveEditedMember;
-window.generateScheduleForm = generateScheduleForm;
-window.saveSchedule = saveSchedule;
-window.generatePDF = generatePDF;
-window.generatePDFForSchedule = generatePDFForSchedule;
-window.generatePDFPorteirosBtn = generatePDFPorteirosBtn;
-window.generatePDFAuxiliaresBtn = generatePDFAuxiliaresBtn;
-window.loadSavedSchedule = loadSavedSchedule;
-window.deleteSchedule = deleteSchedule;
-window.showLoginForm = showLoginForm;
-window.handleLogin = handleLogin;
-window.handleRegister = handleRegister;
-window.handleLogout = handleLogout;
-
-// Som functions
-window.generateSomScheduleForm = generateSomScheduleForm;
-window.saveSomSchedule = saveSomSchedule;
-window.generateSomPDF = generateSomPDF;
-window.generateSomPDFForSchedule = generateSomPDFForSchedule;
-window.loadSavedSomSchedule = loadSavedSomSchedule;
-window.deleteSomSchedule = deleteSomSchedule;
-window.generateAISomSchedule = generateAISomSchedule;
-
-// Brigadista functions
-window.generateBrigadistaScheduleForm = generateBrigadistaScheduleForm;
-window.saveBrigadistaSchedule = saveBrigadistaSchedule;
-window.generateBrigadistaPDF = generateBrigadistaPDF;
-window.generateBrigadistaPDFForSchedule = generateBrigadistaPDFForSchedule;
-window.loadSavedBrigadistaSchedule = loadSavedBrigadistaSchedule;
-window.deleteBrigadistaSchedule = deleteBrigadistaSchedule;
-window.generateAIBrigadistaSchedule = generateAIBrigadistaSchedule;
-
-// Settings & Recovery functions
-window.handleSaveChurchSettings = handleSaveChurchSettings;
-window.handleRestorePreviousData = handleRestorePreviousData;
-
-
+// ---------- Eventos ----------
+
+const functionOptions = Object.entries(LISTS).map(([id, l]) => `<option value="${id}">${l.one}</option>`).join('');
+$('member-list').innerHTML = functionOptions;
+$('member-filter').innerHTML = '<option value="">Todas as funções</option>' +
+    Object.entries(LISTS).map(([id, l]) => `<option value="${id}">${l.title}</option>`).join('');
+$('schedule-types').innerHTML = SCHEDULES.map(d => `<button type="button" data-id="${d.id}">${d.title}</button>`).join('');
+$('home-head').innerHTML = '<th scope="col">Dia</th><th scope="col">Culto</th>' +
+    SCHEDULES.map(d => `<th scope="col">${d.title}</th>`).join('');
+
+$('tab-entrar').onclick = () => showLoginForm('entrar');
+$('tab-criar').onclick = () => showLoginForm('criar');
+$('form-entrar').onsubmit = handleLogin;
+$('form-criar').onsubmit = handleRegister;
+$('loading-retry').onclick = openApp;
+$('logout').onclick = handleLogout;
+document.querySelectorAll('nav button').forEach(b => { b.onclick = () => switchTab(b.dataset.tab); });
+
+$('member-filter').onchange = renderMembers;
+$('member-search').oninput = renderMembers;
+$('member-add').onclick = () => openMemberDialog();
+$('members').onclick = e => {
+    const button = e.target.closest('button');
+    if (button) openMemberDialog(button.dataset.list, button.dataset.id);
+};
+$('member-form').onsubmit = saveMember;
+$('member-cancel').onclick = () => $('member-dialog').close();
+$('member-remove').onclick = removeMember;
+$('date-add').onclick = addDates;
+$('dates').onclick = e => {
+    if (!e.target.dataset.index) return;
+    draftDates.splice(e.target.dataset.index, 1);
+    renderDates();
+};
+
+$('schedule-types').onclick = e => {
+    if (e.target.dataset.id && e.target.dataset.id !== form.def.id) goToSchedule(e.target.dataset.id, form.month, form.year);
+};
+$('month-prev').onclick = () => goToSchedule(form.def.id, form.month - 1, form.year);
+$('month-next').onclick = () => goToSchedule(form.def.id, form.month + 1, form.year);
+$('sheet-body').onchange = e => {
+    form.services[e.target.dataset.index][e.target.dataset.field] = e.target.value;
+    form.dirty = true;
+    $('sheet-status').textContent = 'Mudanças não salvas';
+    $('sheet-status').className = 'status dirty';
+};
+$('auto-fill').onclick = autoFill;
+$('schedule-save').onclick = e => saveSchedule(e.currentTarget);
+$('pdf-buttons').onclick = e => { if (e.target.dataset.pdf) printSchedule(e.target); };
+$('saved-list').onclick = e => {
+    const { open, delete: id } = e.target.dataset;
+    if (open) goToSchedule(form.def.id, ...open.split('-').map(Number)).then(() => window.scrollTo(0, 0));
+    if (id) deleteSchedule(id);
+};
+
+$('info-form').onsubmit = saveInfo;
+$('code-form').onsubmit = saveCode;
+$('restore').onclick = handleRestore;
+window.addEventListener('beforeunload', e => { if (form && form.dirty) e.preventDefault(); });

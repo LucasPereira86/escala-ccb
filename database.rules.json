@@ -1,0 +1,25 @@
+{
+  "rules": {
+    "users": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid"
+      }
+    },
+    "settings": {
+      "adminUid": {
+        ".read": "auth != null",
+        ".write": false
+      },
+      "accessCode": {
+        ".read": true,
+        ".write": "auth != null && root.child('settings/adminUid').val() === auth.uid",
+        ".validate": "newData.isString() && newData.val().length >= 4"
+      }
+    },
+    "church_data": {
+      ".read": "auth != null && root.child('settings/adminUid').val() === auth.uid",
+      ".write": false
+    }
+  }
+}

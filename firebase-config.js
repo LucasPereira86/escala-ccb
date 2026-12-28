@@ -1,9 +1,5 @@
-/* ========================================
-   FIREBASE CONFIGURATION
-   Escala CCB - Congregação Cristã no Brasil
-   ======================================== */
+/* Escala CCB: conexão com o Firebase, login e gravação dos dados */
 
-// Firebase Configuration
 const firebaseConfig = {
     apiKey: "AIzaSyAthMf4xEznaz7TRo-U36Je7UsNxOHe_q8",
     authDomain: "escala-ccb.firebaseapp.com",
@@ -15,375 +11,95 @@ const firebaseConfig = {
     measurementId: "G-1NGBPJHNGQ"
 };
 
-// Initialize Firebase
-firebase.initializeApp(firebaseConfig);
+const DEFAULT_ACCESS_CODE = 'CCB2026';
 
-// Get references
+firebase.initializeApp(firebaseConfig);
 const auth = firebase.auth();
 const database = firebase.database();
-
-// ========================================
-// AUTHENTICATION FUNCTIONS
-// ========================================
-
-// Current user
 let currentUser = null;
 
-// Check auth state on load
-auth.onAuthStateChanged((user) => {
-    currentUser = user;
-    if (user) {
-        console.log('Usuário logado:', user.email);
-        hideLoginScreen();
-        initApp();
-    } else {
-        console.log('Usuário não logado');
-        showLoginScreen();
-    }
-});
+// ---------- Dados da conta ----------
 
-// Show login screen
-function showLoginScreen() {
-    document.getElementById('login-screen').style.display = 'flex';
-    document.getElementById('app-container').style.display = 'none';
-}
-
-// Hide login screen
-function hideLoginScreen() {
-    document.getElementById('login-screen').style.display = 'none';
-    document.getElementById('app-container').style.display = 'flex';
-}
-
-// Register new user
-async function registerUser(email, password) {
-    try {
-        showLoading('Criando conta...');
-        const userCredential = await auth.createUserWithEmailAndPassword(email, password);
-        hideLoading();
-        return { success: true, user: userCredential.user };
-    } catch (error) {
-        hideLoading();
-        console.error('Erro ao registrar:', error);
-        return { success: false, error: getErrorMessage(error.code) };
-    }
-}
-
-// Login user
-async function loginUser(email, password) {
-    try {
-        showLoading('Entrando...');
-        const userCredential = await auth.signInWithEmailAndPassword(email, password);
-        hideLoading();
-        return { success: true, user: userCredential.user };
-    } catch (error) {
-        hideLoading();
-        console.error('Erro ao logar:', error);
-        return { success: false, error: getErrorMessage(error.code) };
-    }
-}
-
-// Logout user
-async function logoutUser() {
-    try {
-        await auth.signOut();
-        return { success: true };
-    } catch (error) {
-        console.error('Erro ao sair:', error);
-        return { success: false, error: error.message };
-    }
-}
-
-// Get friendly error messages
-function getErrorMessage(code) {
-    const messages = {
-        'auth/email-already-in-use': 'Este email já está cadastrado.',
-        'auth/invalid-email': 'Email inválido.',
-        'auth/operation-not-allowed': 'Operação não permitida.',
-        'auth/weak-password': 'Senha muito fraca. Use pelo menos 6 caracteres.',
-        'auth/user-disabled': 'Esta conta foi desativada.',
-        'auth/user-not-found': 'Usuário não encontrado.',
-        'auth/wrong-password': 'Senha incorreta.',
-        'auth/invalid-credential': 'Email ou senha incorretos.',
-        'auth/too-many-requests': 'Muitas tentativas. Aguarde um momento.'
-    };
-    return messages[code] || 'Erro desconhecido. Tente novamente.';
-}
-
-// ========================================
-// DATABASE FUNCTIONS
-// ========================================
-
-// Get data path for current user (isolated data per user account)
 function getDataPath() {
-    if (!currentUser) return null;
     return `users/${currentUser.uid}/church_data`;
 }
 
-// Get the global access code for registration (NOT per-user)
-async function getGlobalAccessCode() {
+// Em caso de falha lança erro, para o app não abrir vazio e
+// sobrescrever o que está no banco.
+async function loadAllData() {
+    const snapshot = await database.ref(getDataPath()).once('value');
+    return snapshot.val() || {};
+}
+
+async function saveData(key, value) {
     try {
-        const snapshot = await database.ref('settings/accessCode').once('value');
-        return snapshot.val() || 'CCB2026';
+        await database.ref(`${getDataPath()}/${key}`).set(value);
+        return true;
     } catch (error) {
-        console.error('Erro ao buscar código de acesso:', error);
-        return 'CCB2026';
+        console.error(`Erro ao salvar ${key}:`, error);
+        return false;
     }
 }
 
-// Save the global access code (called when admin updates settings)
+// ---------- Administrador ----------
+
+// O administrador é definido à mão no console do Firebase, em
+// settings/adminUid. Nenhuma conta consegue se tornar administradora pelo site.
+async function checkIsAdmin() {
+    try {
+        const snapshot = await database.ref('settings/adminUid').once('value');
+        return snapshot.val() === currentUser.uid;
+    } catch (error) {
+        console.error('Erro ao verificar administrador:', error);
+        return false;
+    }
+}
+
+async function getGlobalAccessCode() {
+    const snapshot = await database.ref('settings/accessCode').once('value');
+    return snapshot.val() || DEFAULT_ACCESS_CODE;
+}
+
 async function saveGlobalAccessCode(code) {
     try {
         await database.ref('settings/accessCode').set(code);
         return true;
     } catch (error) {
-        console.error('Erro ao salvar código de acesso global:', error);
+        console.error('Erro ao salvar código de acesso:', error);
         return false;
     }
 }
 
-// Save members to database
-async function saveMembersToDb(members) {
-    const path = getDataPath();
-    if (!path) return false;
-
-    try {
-        await database.ref(`${path}/members`).set(members);
-        return true;
-    } catch (error) {
-        console.error('Erro ao salvar membros:', error);
-        return false;
-    }
-}
-
-function isMembersEmpty(data) {
-    if (!data) return true;
-    const porteiros = data.porteiros || [];
-    const auxiliares = data.auxiliares || [];
-    const som = data.som || [];
-    const brigadista = data.brigadista || [];
-    const brigadista_irmao = data.brigadista_irmao || [];
-    const brigadista_irma = data.brigadista_irma || [];
-    return (porteiros.length + auxiliares.length + som.length + brigadista.length + brigadista_irmao.length + brigadista_irma.length) === 0;
-}
-
-function isEmptyList(data) {
-    if (!data) return true;
-    if (Array.isArray(data)) return data.length === 0;
-    if (typeof data === 'object') return Object.keys(data).length === 0;
+// Copia os dados da versão antiga, que era compartilhada, para esta conta
+async function restorePreviousData() {
+    const snapshot = await database.ref('church_data').once('value');
+    if (!snapshot.val()) return false;
+    await database.ref(getDataPath()).set(snapshot.val());
     return true;
 }
 
-// Load members from database (isolated per user)
-async function loadMembersFromDb() {
-    const path = getDataPath();
-    if (!path) return { porteiros: [], auxiliares: [], som: [], brigadista: [] };
+// ---------- Login ----------
 
+const AUTH_ERRORS = {
+    'auth/email-already-in-use': 'Este email já está cadastrado.',
+    'auth/invalid-email': 'Email inválido.',
+    'auth/weak-password': 'Senha muito fraca. Use pelo menos 6 caracteres.',
+    'auth/user-disabled': 'Esta conta foi desativada.',
+    'auth/user-not-found': 'Usuário não encontrado.',
+    'auth/wrong-password': 'Senha incorreta.',
+    'auth/invalid-credential': 'Email ou senha incorretos.',
+    'auth/invalid-login-credentials': 'Email ou senha incorretos.',
+    'auth/network-request-failed': 'Sem conexão com a internet.',
+    'auth/too-many-requests': 'Muitas tentativas. Aguarde um momento e tente de novo.'
+};
+
+// Devolve a mensagem de erro, ou texto vazio se deu certo
+async function runAuth(action) {
     try {
-        const snapshot = await database.ref(`${path}/members`).once('value');
-        const data = snapshot.val();
-        return data || { porteiros: [], auxiliares: [], som: [], brigadista: [] };
+        await action();
+        return '';
     } catch (error) {
-        console.error('Erro ao carregar membros:', error);
-        return { porteiros: [], auxiliares: [], som: [], brigadista: [] };
+        console.error(error);
+        return AUTH_ERRORS[error.code] || 'Não foi possível concluir. Tente de novo.';
     }
 }
-
-// Save schedules to database
-async function saveSchedulesToDb(schedules) {
-    const path = getDataPath();
-    if (!path) return false;
-
-    try {
-        await database.ref(`${path}/schedules`).set(schedules);
-        return true;
-    } catch (error) {
-        console.error('Erro ao salvar escalas:', error);
-        return false;
-    }
-}
-
-// Load schedules from database (isolated per user)
-async function loadSchedulesFromDb() {
-    const path = getDataPath();
-    if (!path) return [];
-
-    try {
-        const snapshot = await database.ref(`${path}/schedules`).once('value');
-        const data = snapshot.val();
-        return data || [];
-    } catch (error) {
-        console.error('Erro ao carregar escalas:', error);
-        return [];
-    }
-}
-
-// Save SOM schedules to database
-async function saveSomSchedulesToDb(schedules) {
-    const path = getDataPath();
-    if (!path) return false;
-
-    try {
-        await database.ref(`${path}/som_schedules`).set(schedules);
-        return true;
-    } catch (error) {
-        console.error('Erro ao salvar escalas de som:', error);
-        return false;
-    }
-}
-
-// Load SOM schedules from database (isolated per user)
-async function loadSomSchedulesFromDb() {
-    const path = getDataPath();
-    if (!path) return [];
-
-    try {
-        const snapshot = await database.ref(`${path}/som_schedules`).once('value');
-        const data = snapshot.val();
-        return data || [];
-    } catch (error) {
-        console.error('Erro ao carregar escalas de som:', error);
-        return [];
-    }
-}
-
-// Save BRIGADISTA schedules to database
-async function saveBrigadistaSchedulesToDb(schedules) {
-    const path = getDataPath();
-    if (!path) return false;
-
-    try {
-        await database.ref(`${path}/brigadista_schedules`).set(schedules);
-        return true;
-    } catch (error) {
-        console.error('Erro ao salvar escalas de brigadista:', error);
-        return false;
-    }
-}
-
-// Load BRIGADISTA schedules from database (isolated per user)
-async function loadBrigadistaSchedulesFromDb() {
-    const path = getDataPath();
-    if (!path) return [];
-
-    try {
-        const snapshot = await database.ref(`${path}/brigadista_schedules`).once('value');
-        const data = snapshot.val();
-        return data || [];
-    } catch (error) {
-        console.error('Erro ao carregar escalas de brigadista:', error);
-        return [];
-    }
-}
-
-// Save Church Info to database for current user
-async function saveChurchInfoToDb(info) {
-    const path = getDataPath();
-    if (!path) return false;
-
-    try {
-        await database.ref(`${path}/info`).set(info);
-        return true;
-    } catch (error) {
-        console.error('Erro ao salvar informações da igreja:', error);
-        return false;
-    }
-}
-
-// Load Church Info from database (isolated per user)
-async function loadChurchInfoFromDb() {
-    const path = getDataPath();
-    if (!path) return null;
-
-    try {
-        const snapshot = await database.ref(`${path}/info`).once('value');
-        const data = snapshot.val();
-        return data || null;
-    } catch (error) {
-        console.error('Erro ao carregar informações da igreja:', error);
-        return null;
-    }
-}
-
-// Explicitly restore previous shared church_data to current user account
-async function restorePreviousDataFromDb() {
-    const path = getDataPath();
-    if (!path) return { success: false, message: 'Você precisa estar logado.' };
-
-    try {
-        const rootSnapshot = await database.ref('church_data').once('value');
-        const rootData = rootSnapshot.val();
-
-        if (!rootData) {
-            return { success: false, message: 'Nenhum dado anterior encontrado no banco principal.' };
-        }
-
-        // Copy everything from root church_data to user's isolated path
-        await database.ref(path).set(rootData);
-        return { success: true, message: 'Dados restaurados com sucesso!' };
-    } catch (error) {
-        console.error('Erro ao restaurar dados:', error);
-        return { success: false, message: 'Erro ao restaurar dados: ' + error.message };
-    }
-}
-
-// ========================================
-// UI HELPERS
-// ========================================
-
-function showLoading(message = 'Carregando...') {
-    const overlay = document.getElementById('loading-overlay');
-    const text = document.getElementById('loading-text');
-    if (overlay && text) {
-        text.textContent = message;
-        overlay.style.display = 'flex';
-    }
-}
-
-function hideLoading() {
-    const overlay = document.getElementById('loading-overlay');
-    if (overlay) {
-        overlay.style.display = 'none';
-    }
-}
-
-function showError(message) {
-    const errorEl = document.getElementById('login-error');
-    if (errorEl) {
-        errorEl.textContent = message;
-        errorEl.style.display = 'block';
-    }
-}
-
-function hideError() {
-    const errorEl = document.getElementById('login-error');
-    if (errorEl) {
-        errorEl.style.display = 'none';
-    }
-}
-
-// ========================================
-// EXPOSE FUNCTIONS GLOBALLY
-// ========================================
-
-window.registerUser = registerUser;
-window.loginUser = loginUser;
-window.logoutUser = logoutUser;
-window.saveMembersToDb = saveMembersToDb;
-window.loadMembersFromDb = loadMembersFromDb;
-window.saveSchedulesToDb = saveSchedulesToDb;
-window.loadSchedulesFromDb = loadSchedulesFromDb;
-window.saveSomSchedulesToDb = saveSomSchedulesToDb;
-window.loadSomSchedulesFromDb = loadSomSchedulesFromDb;
-window.saveBrigadistaSchedulesToDb = saveBrigadistaSchedulesToDb;
-window.loadBrigadistaSchedulesFromDb = loadBrigadistaSchedulesFromDb;
-window.saveChurchInfoToDb = saveChurchInfoToDb;
-window.loadChurchInfoFromDb = loadChurchInfoFromDb;
-window.restorePreviousDataFromDb = restorePreviousDataFromDb;
-window.getGlobalAccessCode = getGlobalAccessCode;
-window.saveGlobalAccessCode = saveGlobalAccessCode;
-window.showLoading = showLoading;
-window.hideLoading = hideLoading;
-window.showError = showError;
-window.hideError = hideError;
-
-
