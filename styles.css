@@ -91,13 +91,32 @@ label > input:not([type=checkbox]), label > select { margin-top: .25rem; font-we
 .entry-side { display: flex; flex-direction: column; justify-content: space-between; gap: 2.5rem; padding: clamp(2rem, 4vw, 4rem); color: #fff; background: var(--deep); }
 .entry-brand { display: flex; align-items: center; gap: .625rem; font-size: 1.25rem; font-weight: 700; }
 .entry-side h2 { font-size: 1.125rem; font-weight: 400; color: var(--on-deep); margin-bottom: .75rem; }
-.entry-side ol { list-style: none; max-width: 34rem; }
-.entry-side li { display: grid; grid-template-columns: 8.25rem 1fr auto; align-items: center; padding: .5rem 0; border-top: 1px solid #ffffff38; }
-.entry-side li:last-child { border-bottom: 1px solid #ffffff38; }
+.entry-side h2:focus { outline: none; }
+.entry-side .link { color: #fff; margin-top: 1rem; font-weight: 400; }
+.entry-services { list-style: none; max-width: 34rem; }
+.entry-services li { display: grid; grid-template-columns: 8.25rem 1fr auto; align-items: center; padding: .5rem 0; border-top: 1px solid #ffffff38; }
+.entry-services li:last-child { border-bottom: 1px solid #ffffff38; }
 .entry-side .day { font-size: clamp(3.5rem, 6.5vw, 5.75rem); line-height: 1; font-weight: 600; letter-spacing: -.03em; }
-.entry-side li strong { display: block; font-size: 1.375rem; line-height: 1.2; font-weight: 600; color: #fff; }
-.entry-side li span:not(.day) { color: var(--on-deep); }
+.entry-services li strong { display: block; font-size: 1.375rem; line-height: 1.2; font-weight: 600; color: #fff; }
+.entry-services li span:not(.day) { color: var(--on-deep); }
+.entry-services .times { text-align: right; max-width: 11rem; }
 .entry-note { color: var(--on-deep); }
+.entry-note a { color: #fff; }
+
+.report { max-width: 34rem; }
+.entry-side .report h2 { font-size: 2.25rem; line-height: 1.15; font-weight: 700; color: #fff; }
+.report > p { color: var(--on-deep); font-size: 1.125rem; }
+.report form { margin-top: 1.5rem; }
+.report .field-head { min-height: 2rem; }
+.report .field-head .link { margin: 0; }
+.report input { min-height: 3.25rem; font-size: 1.125rem; color: var(--ink); border-color: #fff; }
+.report .report-message { margin-top: .75rem; font-size: 1rem; }
+.report-message:empty { display: none; }
+.report-results { margin-top: .5rem; max-height: min(24rem, 44vh); overflow-y: auto; }
+.report-results button { display: grid; grid-template-columns: 2fr 3fr; gap: .25rem 1rem; align-items: baseline; width: 100%; padding: .75rem .5rem; text-align: left; color: #fff; border-bottom: 1px solid #ffffff26; }
+.report-results button:hover, .report-results button:focus-visible { background: #ffffff1a; }
+.report-results span { color: var(--on-deep); }
+.entry-side :focus-visible { outline-color: #fff; }
 
 .entry-main { max-width: none; width: 100%; margin: 0; padding: 2.5rem 1.5rem; display: grid; place-items: center; }
 .entry-main form { width: min(24rem, 100%); display: grid; gap: 1.25rem; }
@@ -272,10 +291,17 @@ legend { font-weight: 600; }
 
     .entry { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
     .entry-side { gap: 1rem; padding: 1.25rem 1.5rem; }
-    .entry-side h2, .entry-note, .entry-side li:nth-child(n+2) { display: none; }
-    .entry-side li { grid-template-columns: 4.5rem 1fr auto; border-bottom: 0 !important; padding: .75rem 0 0; }
+    .entry-services li:nth-child(n+3) { display: none; }
+    .entry-side h2 { font-size: 1rem; margin-bottom: .25rem; }
+    .entry-side .report h2 { font-size: 1.625rem; }
+    .report > p { font-size: 1rem; }
+    .report form { margin-top: .75rem; }
+    .report-results { max-height: 45vh; }
+    .report-results button { grid-template-columns: 1fr; gap: 0; }
+    .entry-note { font-size: .9rem; }
+    .entry-services li { grid-template-columns: 4.5rem 1fr auto; padding: .5rem 0; }
     .entry-side .day { font-size: 3rem; }
-    .entry-side li strong { font-size: 1.125rem; }
+    .entry-services li strong { font-size: 1.125rem; }
     .entry-main { place-items: start center; padding: 2rem 1.5rem; }
     .entry-main h1 { font-size: 1.625rem; margin-bottom: 0; }
 

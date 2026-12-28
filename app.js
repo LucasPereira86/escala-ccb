@@ -89,6 +89,7 @@ const DEFAULT_INFO = {
 };
 
 let state = null;        // { info, service_days, members, schedules, som_schedules, brigadista_schedules }
+let daysSaved = false;   // os dias de culto já foram gravados nesta conta
 let isAdmin = false;
 let accessCode = '';
 let form = null;         // escala aberta: { def, month, year, days, services: [{campo: nome}], dirty, outdated, manual }
@@ -201,7 +202,8 @@ async function openApp() {
             members: { ...data.members }
         };
         isNew = !data.info && !data.members;
-        if (isNew) state.info.city = state.info.neighborhood = '';
+        daysSaved = serviceDays.length > 0;
+        if (isNew) suggestPlace();
         Object.keys(LISTS).forEach(list => { state.members[list] = toList(state.members[list]); });
         SCHEDULES.forEach(def => { state[def.key] = toList(data[def.key]); });
     } catch (error) {
@@ -212,7 +214,7 @@ async function openApp() {
     }
     const today = new Date();
     openSchedule('porta', today.getMonth(), today.getFullYear());
-    rememberServiceDays();
+    if (!isNew) rememberAccount();
     renderInfo();
     renderServiceDays();
     renderMembers();
@@ -222,6 +224,25 @@ async function openApp() {
     showScreen('app');
 }
 
+// A tela de entrada mostra os cultos da conta usada por último neste aparelho
+const rememberAccount = () => rememberPlace({ name: state.info.neighborhood, days: state.service_days });
+
+// Conta nova: aproveita a comum escolhida no relatório da tela de entrada, para a pessoa conferir
+function suggestPlace() {
+    const place = readPlace();
+    const known = place && place.fromReport;
+    state.info.neighborhood = known ? place.name : '';
+    state.info.city = known ? place.city : '';
+    if (!known) return;
+    // O cadastro aceita um culto por turno; se houver dois, fica o culto oficial
+    const byTurn = new Map();
+    [...place.days].sort((a, b) => b.youth - a.youth)
+        .forEach(({ weekday, turn, youth }) => byTurn.set(serviceKey({ weekday, turn }), { weekday, turn, youth }));
+    const order = Object.keys(TURNS);
+    state.service_days = [...byTurn.values()].sort((a, b) =>
+        a.weekday - b.weekday || order.indexOf(a.turn) - order.indexOf(b.turn));
+}
+
 function showLoginForm(name) {
     ['entrar', 'criar'].forEach(f => {
         $(`form-${f}`).hidden = f !== name;
@@ -229,49 +250,6 @@ function showLoginForm(name) {
     });
     $('aviso-entrar').textContent = '';
     $(`form-${name}`).querySelector('input').focus();
-}
-
-// Os cultos têm dia fixo, então dá para mostrar os próximos antes do login
-function renderEntry() {
-    // Antes do login não dá para saber de qual comum é a pessoa. Só mostra os
-    // cultos se alguém já entrou neste aparelho; senão, mostra a data de hoje.
-    const known = readServiceDays();
-    const days = [];
-    if (known) {
-        nextServices(12, known).forEach(s => {
-            const last = days[days.length - 1];
-            if (last && last.date.getTime() === s.date.getTime()) last.turns.push(s.turn.toLowerCase());
-            else days.push({ date: s.date, turns: [s.turn] });
-        });
-    } else {
-        days.push({ date: new Date(), turns: [] });
-    }
-    $('entry-title').textContent = known ? 'Próximos cultos' : 'Hoje';
-    $('entry-services').innerHTML = days.slice(0, 4).map(({ date, turns }) => `
-        <li>
-            <span class="day">${pad(date.getDate())}</span>
-            <span><strong>${DAY_NAMES[date.getDay()]}</strong>${MONTH_NAMES[date.getMonth()]}</span>
-            <span class="times">${joinWords(turns)}</span>
-        </li>`).join('');
-}
-
-const DEVICE_KEY = 'escala-ccb-dias-de-culto';
-
-function rememberServiceDays() {
-    try {
-        localStorage.setItem(DEVICE_KEY, JSON.stringify(state.service_days));
-    } catch (error) {
-        console.warn('Não foi possível lembrar os dias de culto neste aparelho:', error);
-    }
-}
-
-function readServiceDays() {
-    try {
-        const days = JSON.parse(localStorage.getItem(DEVICE_KEY));
-        return Array.isArray(days) && days.length ? days : null;
-    } catch (error) {
-        return null;
-    }
 }
 
 function togglePassword(button) {
@@ -350,8 +328,8 @@ function serviceKey({ weekday, turn }) {
 
 const serviceName = ({ weekday, turn }) => `${DAY_NAMES[weekday]} ${TURNS[turn]}`;
 
-const makeService = (date, { weekday, turn, youth }) => ({
-    date, turn,
+const makeService = (date, { weekday, turn, youth, time }) => ({
+    date, turn, youth, time,
     period: serviceKey({ weekday, turn }),
     name: serviceName({ weekday, turn }),
     type: `${DAY_NAMES[weekday]} - ${turn}${youth ? ' (Jovens/Crianças)' : ''}`,
@@ -362,7 +340,8 @@ const makeService = (date, { weekday, turn, youth }) => ({
 const canServe = (member, key) => !!member.availability && member.availability[key] !== false;
 
 const sortServices = list => [...list].sort((a, b) =>
-    a.date - b.date || Object.keys(TURNS).indexOf(a.turn) - Object.keys(TURNS).indexOf(b.turn));
+    a.date - b.date || Object.keys(TURNS).indexOf(a.turn) - Object.keys(TURNS).indexOf(b.turn) ||
+    (a.time || '').localeCompare(b.time || ''));
 
 function getServiceDays(month, year, serviceDays = state.service_days) {
     const services = [];
@@ -986,8 +965,13 @@ async function saveInfo(event) {
         city: $('setting-city').value.trim(),
         neighborhood: $('setting-neighborhood').value.trim()
     };
-    if (!await busy(event.submitter, () => saveData('info', info))) return saveFailed();
+    // No primeiro acesso grava junto os dias de culto que estão na tela
+    const save = async () => await saveData('info', info) &&
+        (daysSaved || await saveData('service_days', state.service_days));
+    if (!await busy(event.submitter, save)) return saveFailed();
     state.info = info;
+    daysSaved = true;
+    rememberAccount();
     renderInfo();
     $('welcome').hidden = true;
     toast('Dados da congregação salvos.');
@@ -1039,7 +1023,8 @@ async function saveServiceDays(event) {
         a.weekday - b.weekday || order.indexOf(a.turn) - order.indexOf(b.turn));
     if (!await busy(event.submitter, () => saveData('service_days', serviceDays))) return saveFailed();
     state.service_days = serviceDays;
-    rememberServiceDays();
+    daysSaved = true;
+    rememberAccount();
     renderServiceDays();
     openSchedule(form.def.id, form.month, form.year);
     renderMembers();
@@ -1077,6 +1062,23 @@ $('member-filter').innerHTML = '<option value="">Todas as funções</option>' +
 $('schedule-types').innerHTML = SCHEDULES.map(d => `<button type="button" data-id="${d.id}">${d.title}</button>`).join('');
 $('home-head').innerHTML = '<th scope="col">Dia</th><th scope="col">Culto</th>' +
     SCHEDULES.map(d => `<th scope="col">${d.title}</th>`).join('');
+
+$('report-open').onclick = () => openSearch(true);
+$('report-back').onclick = renderEntry;
+$('report-change').onclick = () => openSearch(true);
+$('report-query').oninput = () => report.city ? showChurches() : showCities();
+$('report-form').onsubmit = event => {
+    event.preventDefault();
+    const first = $('report-results').querySelector('button');
+    if (first) first.click();
+};
+$('report-results').onclick = event => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    const { city, state, church } = button.dataset;
+    if (city) chooseCity(city, state);
+    else chooseChurch(Number(church));
+};
 
 $('ir-entrar').onclick = () => showLoginForm('entrar');
 $('ir-criar').onclick = () => showLoginForm('criar');

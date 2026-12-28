@@ -16,6 +16,8 @@ Publicado em <https://lucaspereira86.github.io/escala-ccb/>.
 - `index.html`, `styles.css`: telas
 - `app.js`: membros, escalas e ajustes
 - `scheduler.js`: regras do preenchimento automático
+- `report.js`: mini relatório da tela de entrada
+- `relatorio/`: dias de culto por cidade, gerados por `ferramentas/gerar-relatorio.py`
 - `pdf.js`: impressão
 - `firebase-config.js`: conexão com o Firebase, login e gravação
 - `database.rules.json`: regras do Realtime Database
@@ -28,3 +30,9 @@ Para definir quem é, no console do Firebase:
 1. Em **Authentication > Usuários**, copie o UID da conta.
 2. Em **Realtime Database > Dados**, dentro de `settings`, crie `adminUid` com esse UID como texto.
 3. Em **Realtime Database > Regras**, publique o conteúdo de `database.rules.json`.
+
+## Mini relatório
+
+Os dias de culto vêm do projeto [Casas-de-Oracao](https://github.com/RDEsley/Casas-de-Oracao), de Richard Oliveira (licença MIT, em `relatorio/LICENCA-Casas-de-Oracao.txt`), que copia o relatório público da Congregação.
+Só nome da comum, cidade e horários são usados. Os dados não se atualizam sozinhos: para renovar, siga as instruções no início de `ferramentas/gerar-relatorio.py`.
+Este site é independente, sem vínculo com a Congregação Cristã no Brasil.

@@ -9,7 +9,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="styles.css?v=2.3.0">
+    <link rel="stylesheet" href="styles.css?v=2.4.0">
 </head>
 <body>
     <div id="loading-screen" class="center-screen" role="status">
@@ -20,11 +20,26 @@
     <div id="login-screen" class="entry" hidden>
         <aside class="entry-side">
             <p class="entry-brand"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M5 29V14a11 11 0 0 1 22 0v15M16 3v26M3 29h26"/></svg> Escala CCB</p>
-            <div>
-                <h2 id="entry-title">Próximos cultos</h2>
-                <ol id="entry-services" aria-labelledby="entry-title"></ol>
+            <div id="entry-next" hidden>
+                <h2 id="entry-title" tabindex="-1">Próximos cultos</h2>
+                <ol id="entry-services" class="entry-services" aria-labelledby="entry-title"></ol>
+                <button type="button" id="report-open" class="link">Ver os cultos de outra comum</button>
             </div>
-            <p class="entry-note">Porteiros, auxiliares da porta, som e brigadistas</p>
+            <div id="entry-search" class="report" hidden>
+                <h2>Mini relatório</h2>
+                <p>Digite a sua cidade e veja os dias de culto de cada comum. Não precisa entrar.</p>
+                <form id="report-form" role="search">
+                    <div class="field-head">
+                        <label for="report-query" id="report-label">Cidade</label>
+                        <button type="button" id="report-change" class="link" hidden>Trocar cidade</button>
+                    </div>
+                    <input type="search" id="report-query" autocomplete="off" aria-controls="report-results">
+                </form>
+                <p id="report-message" class="report-message" role="status"></p>
+                <ul id="report-results" class="report-results"></ul>
+                <button type="button" id="report-back" class="link" hidden>Voltar para os próximos cultos</button>
+            </div>
+            <p class="entry-note">Site independente. Confirme os horários no <a href="https://congregacaocristanobrasil.org.br/relatorio" target="_blank" rel="noopener">relatório oficial</a>.</p>
         </aside>
         <main class="entry-main">
             <form id="form-entrar">
@@ -258,9 +273,10 @@
     <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.31/jspdf.plugin.autotable.min.js"></script>
-    <script src="firebase-config.js?v=2.3.0"></script>
-    <script src="scheduler.js?v=2.3.0"></script>
-    <script src="pdf.js?v=2.3.0"></script>
-    <script src="app.js?v=2.3.0"></script>
+    <script src="firebase-config.js?v=2.4.0"></script>
+    <script src="scheduler.js?v=2.4.0"></script>
+    <script src="pdf.js?v=2.4.0"></script>
+    <script src="report.js?v=2.4.0"></script>
+    <script src="app.js?v=2.4.0"></script>
 </body>
 </html>
