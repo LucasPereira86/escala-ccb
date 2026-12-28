@@ -9,7 +9,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="styles.css?v=2.1.0">
+    <link rel="stylesheet" href="styles.css?v=2.2.0">
 </head>
 <body>
     <div id="loading-screen" class="center-screen" role="status">
@@ -86,7 +86,10 @@
 
         <main>
             <section id="inicio">
-                <h1>Próximos cultos</h1>
+                <h1 class="visually-hidden">Início</h1>
+                <div id="next-service" class="next"></div>
+                <ul id="missing" class="missing"></ul>
+                <h2>Depois</h2>
                 <table class="sheet">
                     <thead><tr id="home-head"></tr></thead>
                     <tbody id="next-services"></tbody>
@@ -106,18 +109,44 @@
                         </button>
                         <span id="sheet-status" class="status"></span>
                     </div>
-                    <div class="actions">
+                    <div class="actions" id="sheet-actions">
                         <button type="button" id="auto-fill" class="btn">Preencher automático</button>
                         <span id="pdf-buttons" class="actions"></span>
+                    </div>
+                </div>
+
+                <div id="sheet-empty" class="empty" hidden>
+                    <h2 id="empty-title"></h2>
+                    <p id="empty-text"></p>
+                    <div class="actions">
+                        <button type="button" id="empty-fill" class="btn primary">Preencher automático</button>
+                        <button type="button" id="empty-manual" class="btn">Montar à mão</button>
+                        <button type="button" id="empty-members" class="btn primary">Cadastrar membros</button>
+                    </div>
+                </div>
+
+                <div id="workspace" class="workspace">
+                    <table class="sheet editable">
+                        <thead><tr id="sheet-head"></tr></thead>
+                        <tbody id="sheet-body"></tbody>
+                    </table>
+                    <aside class="tally" aria-labelledby="tally-title">
+                        <h2 id="tally-title"></h2>
+                        <p class="hint">Toque em um nome para ver onde ele está.</p>
+                        <div id="tally-lists"></div>
+                    </aside>
+                </div>
+
+                <h2>Escalas salvas</h2>
+                <ul id="saved-list" class="saved"></ul>
+
+                <div id="save-bar" class="save-bar" hidden>
+                    <p><strong>Mudanças não salvas</strong> <span id="save-detail"></span></p>
+                    <div class="actions">
+                        <button type="button" id="discard" class="btn">Descartar</button>
                         <button type="button" id="schedule-save" class="btn primary">Salvar escala</button>
                     </div>
                 </div>
-                <table class="sheet editable">
-                    <thead><tr id="sheet-head"></tr></thead>
-                    <tbody id="sheet-body"></tbody>
-                </table>
-                <h2>Escalas salvas</h2>
-                <ul id="saved-list" class="saved"></ul>
             </section>
 
             <section id="membros" hidden>
@@ -192,6 +221,18 @@
         </form>
     </dialog>
 
+    <dialog id="picker" class="picker" aria-labelledby="picker-title" aria-describedby="picker-when">
+        <header class="picker-head">
+            <h2 id="picker-title"></h2>
+            <p id="picker-when" class="muted"></p>
+        </header>
+        <div id="picker-list" class="picker-list"></div>
+        <div class="dialog-actions">
+            <button type="button" id="picker-clear" class="link danger-text">Deixar a vaga vazia</button>
+            <button type="button" id="picker-cancel" class="btn">Cancelar</button>
+        </div>
+    </dialog>
+
     <dialog id="ask-dialog" class="small" aria-labelledby="ask-title">
         <form method="dialog">
             <h2 id="ask-title"></h2>
@@ -210,9 +251,9 @@
     <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.31/jspdf.plugin.autotable.min.js"></script>
-    <script src="firebase-config.js?v=2.1.0"></script>
-    <script src="scheduler.js?v=2.1.0"></script>
-    <script src="pdf.js?v=2.1.0"></script>
-    <script src="app.js?v=2.1.0"></script>
+    <script src="firebase-config.js?v=2.2.0"></script>
+    <script src="scheduler.js?v=2.2.0"></script>
+    <script src="pdf.js?v=2.2.0"></script>
+    <script src="app.js?v=2.2.0"></script>
 </body>
 </html>

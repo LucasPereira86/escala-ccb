@@ -84,7 +84,9 @@ const DEFAULT_INFO = {
 let state = null;        // { info, members, schedules, som_schedules, brigadista_schedules }
 let isAdmin = false;
 let accessCode = '';
-let form = null;         // escala aberta: { def, month, year, services: [{campo: nome}], dirty }
+let form = null;         // escala aberta: { def, month, year, services: [{campo: nome}], dirty, manual }
+let marked = '';          // nome destacado na escala
+let picking = null;      // vaga aberta na janela de escolha: { index, slot }
 let editing = null;      // membro aberto na janela: { list, member } ou null para um novo
 let draftDates = [];     // períodos indisponíveis na janela do membro
 
@@ -329,13 +331,43 @@ function nextServices(count) {
 
 function renderHome() {
     const services = nextServices(6);
-    $('next-services').innerHTML = services.map((service, i) => {
-        const newDay = i === 0 || services[i - 1].date.getTime() !== service.date.getTime();
-        const people = SCHEDULES.map(def => {
-            const saved = savedService(def, service.date, service.index);
-            const names = saved ? def.slots.map(s => saved[s.field]).filter(Boolean) : [];
-            return `<td data-label="${esc(def.title)}">${names.length ? names.map(esc).join('<br>') : '<span class="muted">Sem escala</span>'}</td>`;
-        }).join('');
+    const [first, ...rest] = services;
+    const namesFor = (def, service) => {
+        const saved = savedService(def, service.date, service.index);
+        return saved ? def.slots.map(s => saved[s.field]).filter(Boolean) : [];
+    };
+
+    const days = Math.round((first.date - new Date().setHours(0, 0, 0, 0)) / 86400000);
+    const when = days === 0 ? 'Hoje' : days === 1 ? 'Amanhã' : `Em ${days} dias`;
+    $('next-service').innerHTML = `
+        <div class="next-date">
+            <p>Próximo culto</p>
+            <span class="day">${pad(first.date.getDate())}</span>
+            <p class="next-when"><strong>${DAY_NAMES[first.date.getDay()]}</strong>${MONTH_NAMES[first.date.getMonth()]}, ${first.short.toLowerCase()}</p>
+            <p>${when}</p>
+        </div>
+        <dl>${SCHEDULES.map(def => {
+            const names = namesFor(def, first);
+            return `<div><dt>${def.title}</dt>${names.map(n => `<dd>${esc(n)}</dd>`).join('') || '<dd class="none">Ninguém escalado</dd>'}</div>`;
+        }).join('')}</dl>`;
+
+    // Meses destes cultos em que falta montar alguma escala
+    const months = [...new Map(services.map(s => [s.date.getMonth(), s.date])).values()];
+    $('missing').innerHTML = months.map(date => {
+        const [month, year] = [date.getMonth(), date.getFullYear()];
+        const missing = SCHEDULES.filter(def => !getSchedule(def, month, year));
+        return missing.length ? `<li>
+            <span>Falta montar em ${MONTH_NAMES[month].toLowerCase()}:</span>
+            ${missing.map(def => `<button type="button" class="link" data-schedule="${def.id}-${month}-${year}">${def.title}</button>`).join('')}
+        </li>` : '';
+    }).join('');
+
+    $('next-services').innerHTML = rest.map((service, i) => {
+        const newDay = i === 0 || rest[i - 1].date.getTime() !== service.date.getTime();
+        const groups = SCHEDULES.map(def => ({ title: def.title, names: namesFor(def, service) }));
+        const people = groups.some(g => g.names.length)
+            ? groups.map(g => `<td data-label="${g.title}">${g.names.map(esc).join('<br>') || '<span class="muted">A definir</span>'}</td>`).join('')
+            : `<td colspan="${groups.length}" class="muted">Escala ainda não montada</td>`;
         return `<tr class="${newDay ? 'new-day' : ''}">
             <th scope="row">${newDay ? dayCell(service.date) : ''}</th>
             <td class="service">${newDay ? `<span class="month">${MONTH_NAMES[service.date.getMonth()]}</span>` : ''}${service.short}</td>${people}</tr>`;
@@ -352,6 +384,9 @@ function memberNotes(member) {
     const today = isoDate(new Date());
     const partner = getPartner(member);
     const notes = [];
+    const days = Object.keys(PERIODS).filter(p => member.availability && member.availability[p]);
+    if (days.length === 0) notes.push('Sem dia marcado para servir');
+    else if (days.length < 3) notes.push(`Só ${days.map(p => PERIODS[p].toLowerCase()).join(' e ')}`);
     if (partner) notes.push(`Serve com ${partner.name}`);
     if (member.oncePerMonth) notes.push('1 vez por mês');
     toList(member.unavailable).filter(p => p.to >= today)
@@ -363,16 +398,20 @@ function renderMembers() {
     const filter = $('member-filter').value;
     const search = normalizeName($('member-search').value);
     const lists = filter ? [filter] : Object.keys(LISTS);
+    const today = new Date();
+    const monthName = MONTH_NAMES[today.getMonth()].toLowerCase();
     $('members').innerHTML = lists.map(list => {
         const members = [...state.members[list]].sort(byName).filter(m => normalizeName(m.name).includes(search));
         if (search && !members.length) return '';
+        const def = SCHEDULES.find(d => d.slots.some(s => s.list === list));
+        const saved = getSchedule(def, today.getMonth(), today.getFullYear());
+        const counts = saved && countNames(def, list, toList(saved.services));
         const rows = members.map(m => {
-            const days = Object.keys(PERIODS).filter(p => m.availability && m.availability[p]);
-            const daysText = days.length === 3 ? 'Todos os cultos' : days.map(p => PERIODS[p]).join(', ') || 'Nenhum culto';
+            const count = counts ? counts.get(normalizeName(m.name)) || 0 : 0;
             return `<li><button type="button" data-list="${list}" data-id="${esc(m.id)}">
                 <span class="name">${esc(m.name)}</span>
-                <span class="days">${daysText}</span>
                 <span class="notes">${memberNotes(m).map(esc).join('<br>')}</span>
+                <span class="times">${counts ? `${count ? `${count} ${count === 1 ? 'vez' : 'vezes'}` : 'Não serve'} em ${monthName}` : ''}</span>
             </button></li>`;
         }).join('');
         return `<section class="group">
@@ -517,7 +556,8 @@ function openSchedule(id, month, year) {
         const saved = savedService(def, service.date, service.index) || {};
         return Object.fromEntries(def.slots.map(s => [s.field, saved[s.field] || '']));
     });
-    form = { def, month, year, services, dirty: false };
+    form = { def, month, year, services, dirty: false, manual: false };
+    marked = '';
     renderSheet();
 }
 
@@ -527,40 +567,189 @@ async function goToSchedule(id, month, year) {
     openSchedule(id, date.getMonth(), date.getFullYear());
 }
 
-function nameOptions(list, selected) {
-    const names = state.members[list].map(m => m.name).sort((a, b) => a.localeCompare(b, 'pt-BR'));
-    // Nome salvo que saiu do cadastro continua aparecendo
-    if (selected && !names.includes(selected)) names.unshift(selected);
-    return '<option value=""></option>' + names.map(n =>
-        `<option ${n === selected ? 'selected' : ''}>${esc(n)}</option>`).join('');
+// Quantas vezes cada nome aparece nas vagas de uma lista
+function countNames(def, list, services) {
+    const counts = new Map();
+    const fields = def.slots.filter(s => s.list === list).map(s => s.field);
+    services.forEach(service => fields.forEach(field => {
+        const name = normalizeName(service[field]);
+        if (name) counts.set(name, (counts.get(name) || 0) + 1);
+    }));
+    return counts;
+}
+
+// A dupla de alguém, se os dois cabem no mesmo culto desta escala
+function partnerInSchedule(def, slot, member) {
+    const partner = member && getPartner(member);
+    if (!partner) return null;
+    const places = def.slots.filter(s => s.list === partner.list).length;
+    return places > (partner.list === slot.list ? 1 : 0) ? partner : null;
+}
+
+// Por que esta pessoa não deveria ficar nesta vaga. Lista vazia: está livre.
+function findImpediments(name, slot, index) {
+    const { def, services, month, year } = form;
+    const service = getServiceDays(month, year)[index];
+    const member = state.members[slot.list].find(m => m.name === name);
+    const reasons = [];
+    if (def.slots.some(s => s !== slot && normalizeName(services[index][s.field]) === normalizeName(name))) {
+        reasons.push('Já está neste culto');
+    }
+    if (member) {
+        if (isUnavailable(member, service.date)) reasons.push('Não pode nesta data');
+        else if (!member.availability || !member.availability[service.period]) {
+            reasons.push(`Não serve ${{ wednesday: 'na quarta', sunday_morning: 'domingo de manhã', sunday_night: 'domingo à noite' }[service.period]}`);
+        }
+        if (member.oncePerMonth && services.some((s, i) => i !== index &&
+            def.slots.some(x => x.list === slot.list && s[x.field] === name))) reasons.push('Só serve 1 vez por mês');
+    }
+    if (getBusyNames(def, service.date).has(normalizeName(name))) {
+        reasons.push(`Já está em ${getDef(def.conflictsWith).title.toLowerCase()} neste dia`);
+    }
+    return reasons;
+}
+
+// O que há de errado com quem está na vaga, incluindo a falta da dupla
+function findSlotProblems(slot, index) {
+    const { def, services, month, year } = form;
+    const name = services[index][slot.field];
+    const today = new Date();
+    if (!name || year * 12 + month < today.getFullYear() * 12 + today.getMonth()) return [];
+    const problems = findImpediments(name, slot, index);
+    const partner = partnerInSchedule(def, slot, state.members[slot.list].find(m => m.name === name));
+    if (partner && !Object.values(services[index]).includes(partner.name)) problems.push(`Falta ${partner.name}`);
+    return problems;
 }
 
 function renderSheet() {
-    const { def, month, year, services } = form;
+    const { def, month, year, services, dirty } = form;
     const saved = getSchedule(def, month, year);
+    const names = services.flatMap(s => Object.values(s));
+    const blank = !saved && !form.manual && !names.some(Boolean);
 
     document.querySelectorAll('#schedule-types button').forEach(b =>
         b.setAttribute('aria-pressed', b.dataset.id === def.id));
     $('sheet-title').textContent = `${MONTH_NAMES[month]} ${year}`;
-    $('sheet-status').textContent = form.dirty ? 'Mudanças não salvas' : saved ? 'Salva' : 'Ainda não montada';
-    $('sheet-status').className = form.dirty ? 'status dirty' : 'status';
+    $('sheet-status').textContent = saved && !dirty ? 'Salva' : '';
+    $('sheet-empty').hidden = !blank;
+    $('workspace').hidden = $('sheet-actions').hidden = blank;
+    $('pdf-buttons').innerHTML = def.pdfs.map((p, i) =>
+        `<button type="button" class="btn" data-pdf="${i}">${p.label}</button>`).join('');
+    renderSaved();
+
+    if (blank) {
+        const hasMembers = def.slots.some(s => state.members[s.list].length);
+        $('empty-title').textContent = `${MONTH_NAMES[month]} ainda não tem escala de ${def.title.toLowerCase()}`;
+        $('empty-text').textContent = hasMembers
+            ? 'O preenchimento automático respeita os dias, as viagens e os casais, e divide os cultos por igual. Depois você ajusta o que quiser.'
+            : 'Cadastre primeiro quem serve nesta função.';
+        $('empty-fill').hidden = $('empty-manual').hidden = !hasMembers;
+        $('empty-members').hidden = hasMembers;
+        updateSaveBar(0, 0);
+        return;
+    }
+
+    let problemCount = 0;
+    const days = getServiceDays(month, year);
     $('sheet-head').innerHTML = '<th scope="col">Dia</th><th scope="col">Culto</th>' +
         def.slots.map(s => `<th scope="col">${s.label}</th>`).join('');
-
-    const days = getServiceDays(month, year);
     $('sheet-body').innerHTML = days.map((service, i) => {
         const newDay = i === 0 || days[i - 1].date.getTime() !== service.date.getTime();
-        const cells = def.slots.map(s => `
-            <td data-label="${s.label}"><select data-index="${i}" data-field="${s.field}"
-                aria-label="${s.label}, ${formatDate(service.date)}, ${service.short}">${nameOptions(s.list, services[i][s.field])}</select></td>`).join('');
+        const cells = def.slots.map(slot => {
+            const name = services[i][slot.field];
+            const problems = findSlotProblems(slot, i);
+            problemCount += problems.length ? 1 : 0;
+            const classes = ['slot', !name && 'vacant', problems.length && 'problem', name && name === marked && 'marked'];
+            return `<td data-label="${slot.label}"><button type="button" class="${classes.filter(Boolean).join(' ')}"
+                data-index="${i}" data-field="${slot.field}"
+                aria-label="${slot.label}, ${formatDate(service.date)}, ${service.short}: ${esc(name) || 'vazia'}${problems.length ? '. ' + esc(problems.join('. ')) : ''}">
+                ${esc(name) || 'Escolher'}${problems.map(p => `<span class="why">${esc(p)}</span>`).join('')}</button></td>`;
+        }).join('');
         return `<tr class="${newDay ? 'new-day' : ''}">
             <th scope="row">${newDay ? dayCell(service.date) : ''}</th>
             <td class="service">${service.short}</td>${cells}</tr>`;
     }).join('');
 
-    $('pdf-buttons').innerHTML = def.pdfs.map((p, i) =>
-        `<button type="button" class="btn" data-pdf="${i}">${p.label}</button>`).join('');
-    renderSaved();
+    renderTally();
+    updateSaveBar(names.filter(n => !n).length, problemCount);
+}
+
+// Quantas vezes cada um serve no mês, para ver se a escala está dividida
+function renderTally() {
+    const { def, services, month } = form;
+    $('tally-title').textContent = `Vezes em ${MONTH_NAMES[month].toLowerCase()}`;
+    $('tally-lists').innerHTML = [...new Set(def.slots.map(s => s.list))].map(list => {
+        const counts = countNames(def, list, services);
+        const people = state.members[list]
+            .map(m => ({ name: m.name, count: counts.get(normalizeName(m.name)) || 0 }))
+            .sort((a, b) => b.count - a.count || byName(a, b));
+        return `<h3>${LISTS[list].title}</h3><ul>${people.map(p => `
+            <li><button type="button" data-name="${esc(p.name)}" aria-pressed="${p.name === marked}"
+                aria-label="${esc(p.name)}, ${p.count} ${p.count === 1 ? 'vez' : 'vezes'}. Destacar na escala">
+                <span>${esc(p.name)}</span><span class="marks" aria-hidden="true">${'<i></i>'.repeat(Math.min(p.count, 8))}</span><b>${p.count}</b>
+            </button></li>`).join('')}</ul>`;
+    }).join('');
+}
+
+function updateSaveBar(empty, problems) {
+    $('save-bar').hidden = !form.dirty;
+    document.body.classList.toggle('dirty', form.dirty);
+    const parts = [];
+    if (empty) parts.push(`${empty} ${empty === 1 ? 'vaga vazia' : 'vagas vazias'}`);
+    if (problems) parts.push(`${problems} ${problems === 1 ? 'nome para conferir' : 'nomes para conferir'}`);
+    $('save-detail').textContent = parts.join(' e ');
+}
+
+// ---------- Escolha de quem serve ----------
+
+function openPicker(index, field) {
+    const { def, services, month, year } = form;
+    const slot = def.slots.find(s => s.field === field);
+    const service = getServiceDays(month, year)[index];
+    const current = services[index][field];
+    const counts = countNames(def, slot.list, services);
+    picking = { index, slot };
+
+    const people = state.members[slot.list].map(m => {
+        const near = [index - 1, index + 1].some(i => services[i] && Object.values(services[i]).includes(m.name));
+        const partner = partnerInSchedule(def, slot, m);
+        const notes = findImpediments(m.name, slot, index);
+        const blocked = notes.length > 0;
+        if (near && !blocked) notes.push('Serve no culto anterior ou no seguinte');
+        if (partner && !blocked) notes.push(`Serve com ${partner.name}`);
+        return { name: m.name, count: counts.get(normalizeName(m.name)) || 0, near, blocked, notes };
+    }).sort((a, b) => a.near - b.near || a.count - b.count || byName(a, b));
+
+    const group = (title, list) => !list.length ? '' : `<h3>${title}</h3><ul>${list.map(p => `
+        <li><button type="button" data-pick="${esc(p.name)}" ${p.name === current ? 'aria-current="true"' : ''}>
+            <span class="who">${esc(p.name)}${p.notes.map(n => `<span class="${p.blocked ? 'why' : 'note'}">${esc(n)}</span>`).join('')}</span>
+            <span class="times">${p.name === current ? 'Escalado aqui' : p.count ? `${p.count} no mês` : 'Livre no mês'}</span>
+        </button></li>`).join('')}</ul>`;
+
+    $('picker-title').textContent = slot.label;
+    $('picker-when').textContent = `${DAY_NAMES[service.date.getDay()]}, ${service.date.getDate()} de ${MONTH_NAMES[month].toLowerCase()}, ${service.short.toLowerCase()}`;
+    $('picker-list').innerHTML = group('Pode servir', people.filter(p => !p.blocked)) +
+        group('Com impedimento', people.filter(p => p.blocked)) ||
+        '<p class="muted">Ninguém cadastrado nesta função.</p>';
+    $('picker-clear').hidden = !current;
+    $('picker').showModal();
+    $('picker-list').scrollTop = 0;
+}
+
+function pick(name) {
+    const { index, slot } = picking;
+    $('picker').close();
+    if (form.services[index][slot.field] !== name) {
+        form.services[index][slot.field] = name;
+        form.dirty = true;
+        renderSheet();
+    }
+    document.querySelector(`.slot[data-index="${index}"][data-field="${slot.field}"]`).focus();
+}
+
+async function discardChanges() {
+    if (!await ask('Descartar as mudanças?', 'A escala volta a ficar como estava salva.', 'Descartar', true)) return;
+    openSchedule(form.def.id, form.month, form.year);
 }
 
 function renderSaved() {
@@ -614,22 +803,10 @@ async function autoFill() {
 
 function findProblems() {
     const { def, month, year, services } = form;
-    const problems = [];
-    getServiceDays(month, year).forEach((service, i) => {
-        const day = `${pad(service.date.getDate())}/${pad(month + 1)}`;
-        const busyNames = getBusyNames(def, service.date);
-        const names = Object.values(services[i]).filter(Boolean);
-        def.slots.forEach(slot => {
-            const name = services[i][slot.field];
-            const member = state.members[slot.list].find(m => m.name === name);
-            if (member && isUnavailable(member, service.date)) problems.push(`${day}: ${name} não pode nesta data`);
-        });
-        new Set(names).forEach(name => {
-            if (names.filter(n => n === name).length > 1) problems.push(`${day}: ${name} está repetido no mesmo culto`);
-            if (busyNames.has(normalizeName(name))) problems.push(`${day}: ${name} já está na escala de ${getDef(def.conflictsWith).title.toLowerCase()}`);
-        });
-    });
-    return [...new Set(problems)];
+    return getServiceDays(month, year).flatMap((service, i) => def.slots.flatMap(slot =>
+        findSlotProblems(slot, i).map(problem =>
+            `${pad(service.date.getDate())}/${pad(month + 1)}, ${services[i][slot.field]}: ${problem.toLowerCase().replace(/^falta .*/, () => problem)}`)))
+        .filter((line, i, all) => all.indexOf(line) === i);
 }
 
 async function saveSchedule(button) {
@@ -659,6 +836,7 @@ async function saveSchedule(button) {
     form.dirty = false;
     renderSheet();
     renderHome();
+    renderMembers();
     toast('Escala salva.');
     return schedule;
 }
@@ -684,6 +862,7 @@ async function deleteSchedule(id) {
     if (schedule.month === form.month && schedule.year === form.year) openSchedule(def.id, form.month, form.year);
     else renderSaved();
     renderHome();
+    renderMembers();
     toast(`Escala de ${period} excluída.`);
 }
 
@@ -775,11 +954,34 @@ $('schedule-types').onclick = e => {
 };
 $('month-prev').onclick = () => goToSchedule(form.def.id, form.month - 1, form.year);
 $('month-next').onclick = () => goToSchedule(form.def.id, form.month + 1, form.year);
-$('sheet-body').onchange = e => {
-    form.services[e.target.dataset.index][e.target.dataset.field] = e.target.value;
-    form.dirty = true;
-    $('sheet-status').textContent = 'Mudanças não salvas';
-    $('sheet-status').className = 'status dirty';
+$('sheet-body').onclick = e => {
+    const slot = e.target.closest('.slot');
+    if (slot) openPicker(Number(slot.dataset.index), slot.dataset.field);
+};
+$('tally-lists').onclick = e => {
+    const button = e.target.closest('button');
+    if (!button) return;
+    const { name } = button.dataset;
+    marked = marked === name ? '' : name;
+    renderSheet();
+    [...document.querySelectorAll('#tally-lists button')].find(b => b.dataset.name === name).focus();
+};
+$('picker-list').onclick = e => {
+    const button = e.target.closest('button');
+    if (button) pick(button.dataset.pick);
+};
+$('picker-clear').onclick = () => pick('');
+$('picker-cancel').onclick = () => $('picker').close();
+$('picker').onclick = e => { if (e.target === $('picker')) $('picker').close(); };
+$('empty-fill').onclick = autoFill;
+$('empty-manual').onclick = () => { form.manual = true; renderSheet(); };
+$('empty-members').onclick = () => switchTab('membros');
+$('discard').onclick = discardChanges;
+$('missing').onclick = async e => {
+    if (!e.target.dataset.schedule) return;
+    const [id, month, year] = e.target.dataset.schedule.split('-');
+    openSchedule(id, Number(month), Number(year));
+    await switchTab('escalas');
 };
 $('auto-fill').onclick = autoFill;
 $('schedule-save').onclick = e => saveSchedule(e.currentTarget);
