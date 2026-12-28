@@ -3,12 +3,13 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#1d4f47">
+    <meta name="theme-color" content="#173f39">
     <title>Escala CCB</title>
+    <link rel="icon" href="icon.svg" type="image/svg+xml">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="styles.css?v=2.0.0">
+    <link rel="stylesheet" href="styles.css?v=2.1.0">
 </head>
 <body>
     <div id="loading-screen" class="center-screen" role="status">
@@ -16,39 +17,62 @@
         <button type="button" id="loading-retry" class="btn primary" hidden>Tentar de novo</button>
     </div>
 
-    <div id="login-screen" class="center-screen" hidden>
-        <div class="login">
-            <h1>Escala CCB</h1>
-            <p class="muted">Escalas de porteiros, auxiliares, som e brigadistas da congregação.</p>
-            <div class="switch">
-                <button type="button" id="tab-entrar" aria-pressed="true">Entrar</button>
-                <button type="button" id="tab-criar" aria-pressed="false">Criar conta</button>
+    <div id="login-screen" class="entry" hidden>
+        <aside class="entry-side">
+            <p class="entry-brand"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M5 29V14a11 11 0 0 1 22 0v15M16 3v26M3 29h26"/></svg> Escala CCB</p>
+            <div>
+                <h2 id="entry-title">Próximos cultos</h2>
+                <ol id="entry-services" aria-labelledby="entry-title"></ol>
             </div>
+            <p class="entry-note">Porteiros, auxiliares da porta, som e brigadistas</p>
+        </aside>
+        <main class="entry-main">
             <form id="form-entrar">
+                <h1>Entre na sua conta</h1>
                 <label>Email <input type="email" id="login-email" autocomplete="email" required></label>
-                <label>Senha <input type="password" id="login-password" autocomplete="current-password" required></label>
+                <div class="field">
+                    <div class="field-head">
+                        <label for="login-password">Senha</label>
+                        <button type="button" id="forgot" class="link">Esqueci a senha</button>
+                    </div>
+                    <div class="password">
+                        <input type="password" id="login-password" autocomplete="current-password" required>
+                        <button type="button" data-show="login-password" aria-pressed="false">Mostrar</button>
+                    </div>
+                </div>
                 <p id="erro-entrar" class="form-error" role="alert"></p>
+                <p id="aviso-entrar" class="form-notice" role="status"></p>
                 <button class="btn primary wide">Entrar</button>
+                <p class="entry-switch">Primeira vez aqui? <button type="button" id="ir-criar" class="link">Criar conta</button></p>
             </form>
             <form id="form-criar" hidden>
-                <label>Email <input type="email" id="register-email" autocomplete="email" required></label>
-                <label>Senha <span class="hint">Pelo menos 6 caracteres</span>
-                    <input type="password" id="register-password" autocomplete="new-password" minlength="6" required></label>
-                <label>Repita a senha <input type="password" id="register-confirm" autocomplete="new-password" required></label>
+                <h1>Crie sua conta</h1>
                 <label>Código de acesso <span class="hint">Peça ao responsável pela escala</span>
                     <input type="text" id="register-code" autocomplete="off" required></label>
+                <label>Email <input type="email" id="register-email" autocomplete="email" required></label>
+                <div class="field">
+                    <label for="register-password">Senha <span class="hint">Pelo menos 6 caracteres</span></label>
+                    <div class="password">
+                        <input type="password" id="register-password" autocomplete="new-password" minlength="6" required>
+                        <button type="button" data-show="register-password" aria-pressed="false">Mostrar</button>
+                    </div>
+                </div>
                 <p id="erro-criar" class="form-error" role="alert"></p>
                 <button class="btn primary wide">Criar conta</button>
+                <p class="entry-switch">Já tem conta? <button type="button" id="ir-entrar" class="link">Entrar</button></p>
             </form>
-        </div>
+        </main>
     </div>
 
     <div id="app-screen" hidden>
         <header>
             <div class="bar">
                 <div class="brand">
-                    <strong>Escala CCB</strong>
-                    <span id="church"></span>
+                    <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M5 29V14a11 11 0 0 1 22 0v15M16 3v26M3 29h26"/></svg>
+                    <div>
+                        <strong>Escala CCB</strong>
+                        <span id="church"></span>
+                    </div>
                 </div>
                 <nav aria-label="Principal">
                     <button type="button" data-tab="inicio">Início</button>
@@ -186,9 +210,9 @@
     <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.31/jspdf.plugin.autotable.min.js"></script>
-    <script src="firebase-config.js?v=2.0.0"></script>
-    <script src="scheduler.js?v=2.0.0"></script>
-    <script src="pdf.js?v=2.0.0"></script>
-    <script src="app.js?v=2.0.0"></script>
+    <script src="firebase-config.js?v=2.1.0"></script>
+    <script src="scheduler.js?v=2.1.0"></script>
+    <script src="pdf.js?v=2.1.0"></script>
+    <script src="app.js?v=2.1.0"></script>
 </body>
 </html>

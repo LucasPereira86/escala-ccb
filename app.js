@@ -197,25 +197,62 @@ async function openApp() {
 function showLoginForm(name) {
     ['entrar', 'criar'].forEach(f => {
         $(`form-${f}`).hidden = f !== name;
-        $(`tab-${f}`).setAttribute('aria-pressed', f === name);
         $(`erro-${f}`).textContent = '';
     });
+    $('aviso-entrar').textContent = '';
+    $(`form-${name}`).querySelector('input').focus();
+}
+
+// Os cultos têm dia fixo, então dá para mostrar os próximos antes do login
+function renderEntry() {
+    const days = [];
+    nextServices(7).forEach(s => {
+        const last = days[days.length - 1];
+        if (last && last.date.getTime() === s.date.getTime()) last.times = 'Manhã e noite';
+        else days.push({ date: s.date, times: s.period === 'sunday_morning' ? 'Manhã' : 'Noite' });
+    });
+    $('entry-services').innerHTML = days.slice(0, 4).map(({ date, times }) => `
+        <li>
+            <span class="day">${pad(date.getDate())}</span>
+            <span><strong>${DAY_NAMES[date.getDay()]}</strong>${MONTH_NAMES[date.getMonth()]}</span>
+            <span class="times">${times}</span>
+        </li>`).join('');
+}
+
+function togglePassword(button) {
+    const input = $(button.dataset.show);
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    button.textContent = show ? 'Ocultar' : 'Mostrar';
+    button.setAttribute('aria-pressed', show);
 }
 
 async function handleLogin(event) {
     event.preventDefault();
-    $('erro-entrar').textContent = await busy(event.submitter, () => runAuth(() =>
+    $('aviso-entrar').textContent = '';
+    const error = await busy(event.submitter, () => runAuth(() =>
         auth.signInWithEmailAndPassword($('login-email').value, $('login-password').value)));
+    $('erro-entrar').textContent = error;
+    if (error) $('login-password').focus();
+}
+
+async function handleForgot(event) {
+    const email = $('login-email');
+    $('erro-entrar').textContent = $('aviso-entrar').textContent = '';
+    if (!email.value || !email.checkValidity()) {
+        $('erro-entrar').textContent = 'Digite seu email no campo acima e clique de novo em "Esqueci a senha".';
+        email.focus();
+        return;
+    }
+    const error = await busy(event.currentTarget, () => runAuth(() => auth.sendPasswordResetEmail(email.value)));
+    if (error) $('erro-entrar').textContent = error;
+    else $('aviso-entrar').textContent = `Se houver uma conta com ${email.value}, o link para criar outra senha chega em alguns minutos. Olhe também no spam.`;
 }
 
 async function handleRegister(event) {
     event.preventDefault();
     const error = $('erro-criar');
     const password = $('register-password').value;
-    if (password !== $('register-confirm').value) {
-        error.textContent = 'As senhas não coincidem.';
-        return;
-    }
     await busy(event.submitter, async () => {
         try {
             const code = await getGlobalAccessCode();
@@ -280,15 +317,18 @@ function savedService(def, date, index) {
     return saved ? toList(saved.services).find(s => s.serviceId === `${def.prefix}${year}-${month}-${index}`) || null : null;
 }
 
-function renderHome() {
+function nextServices(count) {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     const next = new Date(today.getFullYear(), today.getMonth() + 1, 1);
-    const services = [
+    return [
         ...getServiceDays(today.getMonth(), today.getFullYear()),
         ...getServiceDays(next.getMonth(), next.getFullYear())
-    ].filter(s => s.date >= today).slice(0, 6);
+    ].filter(s => s.date >= today).slice(0, count);
+}
 
+function renderHome() {
+    const services = nextServices(6);
     $('next-services').innerHTML = services.map((service, i) => {
         const newDay = i === 0 || services[i - 1].date.getTime() !== service.date.getTime();
         const people = SCHEDULES.map(def => {
@@ -702,8 +742,11 @@ $('schedule-types').innerHTML = SCHEDULES.map(d => `<button type="button" data-i
 $('home-head').innerHTML = '<th scope="col">Dia</th><th scope="col">Culto</th>' +
     SCHEDULES.map(d => `<th scope="col">${d.title}</th>`).join('');
 
-$('tab-entrar').onclick = () => showLoginForm('entrar');
-$('tab-criar').onclick = () => showLoginForm('criar');
+$('ir-entrar').onclick = () => showLoginForm('entrar');
+$('ir-criar').onclick = () => showLoginForm('criar');
+$('forgot').onclick = handleForgot;
+document.querySelectorAll('[data-show]').forEach(b => { b.onclick = () => togglePassword(b); });
+renderEntry();
 $('form-entrar').onsubmit = handleLogin;
 $('form-criar').onsubmit = handleRegister;
 $('loading-retry').onclick = openApp;
