@@ -10,24 +10,28 @@
  * - vagas vazias custam mais que tudo
  * - a carga de cada um é a soma de todas as escalas do mês; quanto mais
  *   desigual, mais caro
- * - servir de novo em até 7 dias custa caro, mesmo que seja em outra escala
+ * - dois cultos seguidos, ou a mesma manhã ou noite na semana seguinte, custam
+ *   mais que uma vez a mais no mês; em outra escala, custam menos
  * - o mês anterior só desempata
  */
 const Scheduler = {
     ROUNDS: 4,
-    STEPS: 15000,
+    STEPS: 60000,
 
     COST_EMPTY: 100000,
     COST_CONFLICT: 2000,   // já está em outra escala no mesmo dia
-    COST_LOAD: 20,         // multiplica o quadrado da carga
+    COST_LOAD: 120,        // multiplica o quadrado da carga
     COST_PREVIOUS: 0.5,
-    // Custo de servir duas vezes no mesmo dia, no mesmo culto da semana seguinte
-    // ou em outro culto dentro de 7 dias
+    // Custo de dois cultos próximos da mesma pessoa. Os piores são os que saem em
+    // linhas vizinhas do PDF: domingo à noite e quarta, ou duas manhãs de jovens
+    // seguidas. Vale menos se um deles é de outra escala
     gapCost(a, b) {
         const days = Math.abs(a.day - b.day);
-        if (days === 0) return 200;
-        if (days === 7) return a.period === b.period ? 90 : 50;
-        return days < 7 ? 25 : 0;
+        if (days > 7) return 0;
+        const cost = days === 0 ? 1300
+            : days < 7 ? (a.youth === b.youth ? 800 : 70)
+            : a.period === b.period ? 800 : 30;
+        return a.other || b.other ? cost / 8 : cost;
     },
 
     /**
@@ -35,7 +39,7 @@ const Scheduler = {
      * @param slots          vagas de cada culto: [{ field, list }]
      * @param members        membros, cada um com sua lista em `list`
      * @param getOthers      (membro) => { dates, load, previous }: cultos em que já serve,
-     *                       { date, period }, em outras escalas ou nos meses vizinhos;
+     *                       { date, period, youth, other }, em outras escalas (other) ou nos meses vizinhos;
      *                       carga das outras escalas neste mês; total do mês anterior
      * @param getBusyNames   (date) => Set com nomes de outra escala no mesmo dia
      * @param allowConflict  se falta gente, aceita quem está em outra escala
@@ -48,22 +52,27 @@ const Scheduler = {
         const units = this.buildUnits(members, capacity);
         const people = new Map(members.map(m => {
             const others = getOthers(m);
-            return [m, { ...others, dates: others.dates.map(d => ({ day: this.dayNumber(d.date), period: d.period })), served: [] }];
+            return [m, { ...others, dates: others.dates.map(d => ({ ...d, day: this.dayNumber(d.date) })), served: [] }];
         }));
-        const days = services.map(s => ({ day: this.dayNumber(s.date), period: s.period }));
+        const days = services.map(s => ({ day: this.dayNumber(s.date), period: s.period, youth: s.youth }));
         const busy = services.map(s => getBusyNames(s.date));
         const isBusy = (m, i) => busy[i].has(normalizeName(m.name));
         const eligible = services.map((service, i) => units.filter(unit => unit.every(m =>
             canServe(m, service.period) && !isUnavailable(m, service.date) && (allowConflict || !isBusy(m, i)))));
 
+        // Tabelas prontas, para a busca testar muito mais combinações
+        const pairCost = days.map(a => days.map(b => this.gapCost(a, b)));
+        people.forEach((p, m) => {
+            p.fixed = days.map((day, i) => (isBusy(m, i) ? this.COST_CONFLICT : 0) + this.COST_PREVIOUS * p.previous +
+                p.dates.reduce((sum, d) => sum + this.gapCost(d, day), 0));
+        });
         const personCost = m => {
-            const { served, dates, load, previous } = people.get(m);
+            const { served, load, fixed } = people.get(m);
             const total = served.length + load;
-            let cost = this.COST_LOAD * total * total + this.COST_PREVIOUS * previous * served.length;
-            served.forEach(i => { if (isBusy(m, i)) cost += this.COST_CONFLICT; });
-            const all = [...dates, ...served.map(i => days[i])];
-            for (let a = 0; a < all.length; a++) {
-                for (let b = a + 1; b < all.length; b++) cost += this.gapCost(all[a], all[b]);
+            let cost = this.COST_LOAD * total * total;
+            for (let a = 0; a < served.length; a++) {
+                cost += fixed[served[a]];
+                for (let b = a + 1; b < served.length; b++) cost += pairCost[served[a]][served[b]];
             }
             return cost;
         };
@@ -100,39 +109,66 @@ const Scheduler = {
             if (cost < best.cost) best = { cost, plan: plan.map(c => [...c]) };
 
             for (let step = 0; step < this.STEPS && services.length; step++) {
-                const heat = 40 * (1 - step / this.STEPS) ** 2 + 0.01;
-                const i = Math.floor(Math.random() * services.length);
-                const old = plan[i];
-                // Troca uma pessoa ou dupla; às vezes, o culto inteiro
-                const out = Math.random() < 0.7 && old.length ? [old[Math.floor(Math.random() * old.length)]] : [...old];
-                const next = old.filter(u => !out.includes(u));
-                const before = new Map(old.flat().map(m => [m, personCost(m)]));
-                out.forEach(u => remove(u, i));
-                const kept = new Set(next.flat());
-                fill(i, next);
+                const heat = 300 * (1 - step / this.STEPS) ** 2 + 0.01;
+                const next = this.tryMove(plan, eligible, fill, add, remove);
+                if (!next) continue;
 
-                let change = emptyCost(next) - emptyCost(old);
-                before.forEach((value, m) => { change += personCost(m) - value; });
-                next.flat().filter(m => !before.has(m) && !kept.has(m)).forEach(m => {
-                    const after = personCost(m);
-                    const { served } = people.get(m);
-                    const at = served.indexOf(i);
-                    served.splice(at, 1);
-                    change += after - personCost(m);
-                    served.splice(at, 0, i);
+                // Compara só quem mudou de culto
+                const spots = Object.keys(next);
+                const moved = new Set(spots.flatMap(i => [...plan[i], ...next[i]]).flat());
+                const total = () => [...moved].reduce((sum, m) => sum + personCost(m), 0);
+                const apply = (from, to) => spots.forEach(i => {
+                    from[i].forEach(u => remove(u, Number(i)));
+                    to[i].forEach(u => add(u, Number(i)));
                 });
-
+                const empties = chosen => spots.reduce((sum, i) => sum + emptyCost(chosen[i]), 0);
+                const before = total() + empties(plan);
+                apply(plan, next);
+                const change = total() + empties(next) - before;
                 if (change <= 0 || Math.random() < Math.exp(-change / heat)) {
-                    plan[i] = next;
+                    spots.forEach(i => { plan[i] = next[i]; });
                     cost += change;
                     if (cost < best.cost - 1e-6) best = { cost, plan: plan.map(c => [...c]) };
                 } else {
-                    next.filter(u => !old.includes(u) || out.includes(u)).forEach(u => remove(u, i));
-                    out.forEach(u => add(u, i));
+                    apply(next, plan);
                 }
             }
         }
         return this.placeInSlots(best.plan, slots);
+    },
+
+    // Sorteia uma mudança: { culto: unidades }, ou null se não der
+    tryMove(plan, eligible, fill, add, remove) {
+        const any = list => list[Math.floor(Math.random() * list.length)];
+        const kind = unit => unit.map(m => m.list).sort().join();
+        const swap = (chosen, out, unit) => chosen.map(u => u === out ? unit : u);
+        const i = Math.floor(Math.random() * plan.length);
+        const out = any(plan[i]);
+        const dice = Math.random();
+
+        // Tira alguns e completa de novo: acha outra combinação de duplas e vagas
+        if (!out || dice < 0.1) {
+            const gone = out && Math.random() < 0.5 ? [out] : [...plan[i]];
+            const kept = plan[i].filter(u => !gone.includes(u));
+            gone.forEach(u => remove(u, i));
+            const next = fill(i, [...kept]);
+            next.filter(u => !kept.includes(u)).forEach(u => remove(u, i));
+            gone.forEach(u => add(u, i));
+            return { [i]: next };
+        }
+        // Duas pessoas trocam de culto entre si
+        if (dice < 0.55) {
+            const j = Math.floor(Math.random() * plan.length);
+            const other = any(plan[j]);
+            const fits = i !== j && other && other !== out && kind(other) === kind(out) &&
+                !plan[i].includes(other) && !plan[j].includes(out) &&
+                eligible[i].includes(other) && eligible[j].includes(out);
+            return fits ? { [i]: swap(plan[i], out, other), [j]: swap(plan[j], other, out) } : null;
+        }
+        // Outra pessoa entra no lugar
+        const unit = any(eligible[i]);
+        const once = unit.some(m => m.oncePerMonth) && plan.some(chosen => chosen.includes(unit));
+        return !once && !plan[i].includes(unit) && kind(unit) === kind(out) ? { [i]: swap(plan[i], out, unit) } : null;
     },
 
     // Distribui quem foi escolhido entre as vagas, alternando principal e lateral

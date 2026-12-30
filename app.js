@@ -883,14 +883,14 @@ function getBusyNames(def, date) {
         .flatMap(s => other.slots.map(slot => normalizeName(s[slot.field])).filter(Boolean)));
 }
 
-// Tudo o que está salvo num mês: [{ def, date, period, name }]
+// Tudo o que está salvo num mês: [{ def, date, period, youth, name }]
 function getAppearances(month, year) {
     return SCHEDULES.flatMap(def => {
         const schedule = getSchedule(def, month, year);
         return toList(schedule && schedule.services).flatMap(service => {
-            const { date, period } = parseSavedService(service);
+            const { date, period, youth } = parseSavedService(service);
             return def.slots.filter(slot => service[slot.field])
-                .map(slot => ({ def, date, period, name: normalizeName(service[slot.field]) }));
+                .map(slot => ({ def, date, period, youth, name: normalizeName(service[slot.field]) }));
         });
     });
 }
@@ -953,7 +953,7 @@ async function autoFill() {
         getOthers: member => {
             const name = normalizeName(member.name);
             return {
-                dates: around.filter(a => a.name === name),
+                dates: around.filter(a => a.name === name).map(({ date, period, youth, def: from }) => ({ date, period, youth, other: from !== def })),
                 load: sumCounts(others.get(name)) + (expected.get(name) || 0),
                 previous: before.filter(a => a.name === name).length
             };
