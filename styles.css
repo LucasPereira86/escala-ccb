@@ -112,7 +112,7 @@ label > input:not([type=checkbox]), label > select { margin-top: .25rem; font-we
 .report input { min-height: 3.25rem; font-size: 1.125rem; color: var(--ink); border-color: #fff; }
 .report .report-message { margin-top: .75rem; font-size: 1rem; }
 .report-message:empty { display: none; }
-.report-results { margin-top: .5rem; max-height: min(24rem, 44vh); overflow-y: auto; }
+.report-results { scrollbar-color: #ffffff66 transparent; scrollbar-width: thin; margin-top: .5rem; max-height: min(24rem, 44vh); overflow-y: auto; }
 .report-results button { display: grid; grid-template-columns: 2fr 3fr; gap: .25rem 1rem; align-items: baseline; width: 100%; padding: .75rem .5rem; text-align: left; color: #fff; border-bottom: 1px solid #ffffff26; }
 .report-results button:hover, .report-results button:focus-visible { background: #ffffff1a; }
 .report-results span { color: var(--on-deep); }
@@ -183,8 +183,13 @@ main > section > h2 { margin: 2.5rem 0 .5rem; }
 .tally li button:hover { background: var(--tint); }
 .tally li button[aria-pressed=true] { background: var(--accent); color: #fff; }
 .tally b { text-align: right; }
+.tally li button { padding-block: .25rem; }
+.tally small, .picker small { display: block; font-size: .875rem; line-height: 1.25; color: var(--muted); }
+.tally [aria-pressed=true] small { color: inherit; }
+.picker .times { text-align: right; }
 .marks { display: flex; gap: 2px; }
-.marks i { width: 4px; height: .875rem; background: currentColor; opacity: .55; }
+.marks i { width: 4px; height: .875rem; background: currentColor; opacity: .7; }
+.marks i.other { opacity: .25; }
 
 .empty { padding: clamp(2rem, 6vw, 4rem); background: var(--sheet); border: 1px solid var(--line); display: grid; gap: .75rem; justify-items: start; }
 .empty h2 { font-size: 1.5rem; }

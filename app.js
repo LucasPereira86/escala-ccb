@@ -102,7 +102,8 @@ let draftDates = [];     // períodos indisponíveis na janela do membro
 // ---------- Auxiliares ----------
 
 const $ = id => document.getElementById(id);
-const normalizeName = name => (name || '').trim().toLowerCase();
+// Ignora acento, maiúsculas e espaços a mais: é assim que se reconhece a mesma pessoa em duas escalas
+const normalizeName = name => plain(name || '').replace(/\s+/g, ' ');
 const sameId = (a, b) => String(a) === String(b);
 const byName = (a, b) => a.name.localeCompare(b.name, 'pt-BR');
 const toList = value => value ? Object.values(value).filter(Boolean) : [];
@@ -757,18 +758,27 @@ function renderSheet() {
 
 // Quantas vezes cada um serve no mês, para ver se a escala está dividida
 function renderTally() {
-    const { def, services, month } = form;
+    const { def, services, month, year } = form;
+    const others = countOthers(def, month, year);
     $('tally-title').textContent = `Vezes em ${MONTH_NAMES[month].toLowerCase()}`;
     $('tally-lists').innerHTML = [...new Set(def.slots.map(s => s.list))].map(list => {
         const counts = countNames(def, list, services);
-        const people = state.members[list]
-            .map(m => ({ name: m.name, count: counts.get(normalizeName(m.name)) || 0 }))
-            .sort((a, b) => b.count - a.count || byName(a, b));
-        return `<h3>${LISTS[list].title}</h3><ul>${people.map(p => `
+        const people = state.members[list].map(m => {
+            const name = normalizeName(m.name);
+            const here = counts.get(name) || 0;
+            const elsewhere = others.get(name);
+            return { name: m.name, here, elsewhere, total: here + sumCounts(elsewhere) };
+        }).sort((a, b) => b.total - a.total || byName(a, b));
+        return `<h3>${LISTS[list].title}</h3><ul>${people.map(p => {
+            const detail = p.elsewhere ? `${p.here} aqui, ${describeOthers(p.elsewhere)}` : '';
+            return `
             <li><button type="button" data-name="${esc(p.name)}" aria-pressed="${p.name === marked}"
-                aria-label="${esc(p.name)}, ${p.count} ${p.count === 1 ? 'vez' : 'vezes'}. Destacar na escala">
-                <span>${esc(p.name)}</span><span class="marks" aria-hidden="true">${'<i></i>'.repeat(Math.min(p.count, 8))}</span><b>${p.count}</b>
-            </button></li>`).join('')}</ul>`;
+                aria-label="${esc(p.name)}, ${p.total} ${p.total === 1 ? 'vez' : 'vezes'}${detail ? `: ${detail}` : ''}. Destacar na escala">
+                <span>${esc(p.name)}${detail ? `<small>${detail}</small>` : ''}</span>
+                <span class="marks" aria-hidden="true">${'<i></i>'.repeat(Math.min(p.here, 8))}${'<i class="other"></i>'.repeat(Math.min(p.total - p.here, 8))}</span>
+                <b>${p.total}</b>
+            </button></li>`;
+        }).join('')}</ul>`;
     }).join('');
 }
 
@@ -787,27 +797,42 @@ function updateSaveBar(empty, problems) {
 // ---------- Escolha de quem serve ----------
 
 function openPicker(index, field) {
-    const { def, services, days, month } = form;
+    const { def, services, days, month, year } = form;
     const slot = def.slots.find(s => s.field === field);
     const service = days[index];
     const current = services[index][field];
     const counts = countNames(def, slot.list, services);
+    const others = countOthers(def, month, year);
     picking = { index, slot };
 
+    // Onde cada um serve até 7 dias antes ou depois, nesta escala ou em outra
+    const day = Scheduler.dayNumber(service.date);
+    const around = [-1, 0, 1].map(n => new Date(year, month + n, 1))
+        .flatMap(d => getAppearances(d.getMonth(), d.getFullYear()))
+        .filter(a => a.def !== def || a.date.getMonth() !== month)
+        .concat(days.flatMap((d, i) => i === index ? [] : Object.values(services[i]).filter(Boolean)
+            .map(name => ({ def, date: d.date, name: normalizeName(name) }))))
+        .map(a => ({ ...a, gap: Math.abs(Scheduler.dayNumber(a.date) - day) }))
+        .filter(a => a.gap <= 7).sort((a, b) => a.gap - b.gap);
+
     const people = state.members[slot.list].map(m => {
-        const near = [index - 1, index + 1].some(i => services[i] && Object.values(services[i]).includes(m.name));
+        const near = around.find(a => a.name === normalizeName(m.name));
+        const elsewhere = others.get(normalizeName(m.name));
+        const here = counts.get(normalizeName(m.name)) || 0;
         const partner = partnerInSchedule(def, slot, m);
         const notes = findImpediments(m.name, slot, index);
         const blocked = notes.length > 0;
-        if (near && !blocked) notes.push('Serve no culto anterior ou no seguinte');
+        if (near && !blocked) {
+            notes.push(`Serve também em ${pad(near.date.getDate())}/${pad(near.date.getMonth() + 1)}${near.def === def ? '' : `, em ${near.def.title.toLowerCase()}`}`);
+        }
         if (partner && !blocked) notes.push(`Serve com ${partner.name}`);
-        return { name: m.name, count: counts.get(normalizeName(m.name)) || 0, near, blocked, notes };
+        return { name: m.name, here, elsewhere, count: here + sumCounts(elsewhere), near: near ? 1 : 0, blocked, notes };
     }).sort((a, b) => a.near - b.near || a.count - b.count || byName(a, b));
 
     const group = (title, list) => !list.length ? '' : `<h3>${title}</h3><ul>${list.map(p => `
         <li><button type="button" data-pick="${esc(p.name)}" ${p.name === current ? 'aria-current="true"' : ''}>
             <span class="who">${esc(p.name)}${p.notes.map(n => `<span class="${p.blocked ? 'why' : 'note'}">${esc(n)}</span>`).join('')}</span>
-            <span class="times">${p.name === current ? 'Escalado aqui' : p.count ? `${p.count} no mês` : 'Livre no mês'}</span>
+            <span class="times">${p.name === current ? 'Escalado aqui' : p.count ? `${p.count} no mês` : 'Livre no mês'}${p.elsewhere ? `<small>${describeOthers(p.elsewhere)}</small>` : ''}</span>
         </button></li>`).join('')}</ul>`;
 
     $('picker-title').textContent = slot.label;
@@ -858,6 +883,56 @@ function getBusyNames(def, date) {
         .flatMap(s => other.slots.map(slot => normalizeName(s[slot.field])).filter(Boolean)));
 }
 
+// Tudo o que está salvo num mês: [{ def, date, period, name }]
+function getAppearances(month, year) {
+    return SCHEDULES.flatMap(def => {
+        const schedule = getSchedule(def, month, year);
+        return toList(schedule && schedule.services).flatMap(service => {
+            const { date, period } = parseSavedService(service);
+            return def.slots.filter(slot => service[slot.field])
+                .map(slot => ({ def, date, period, name: normalizeName(service[slot.field]) }));
+        });
+    });
+}
+
+// Quantas vezes cada um serve no mês nas outras escalas: Map nome => [{ def, count }]
+function countOthers(def, month, year) {
+    const totals = new Map();
+    getAppearances(month, year).filter(a => a.def !== def).forEach(({ def: other, name }) => {
+        const list = totals.get(name) || [];
+        const item = list.find(x => x.def === other);
+        if (item) item.count++;
+        else list.push({ def: other, count: 1 });
+        totals.set(name, list);
+    });
+    return totals;
+}
+
+const sumCounts = list => (list || []).reduce((sum, x) => sum + x.count, 0);
+const describeOthers = list => joinWords((list || []).map(x => `${x.count} em ${x.def.title.toLowerCase()}`));
+
+// Carga que as outras escalas ainda vão dar a cada um, se o mês delas não foi
+// montado. Só conta as que vêm sendo usadas nos últimos meses.
+function expectedLoads(def, month, year) {
+    const loads = new Map();
+    const recent = s => {
+        const age = (year - s.year) * 12 + month - s.month;
+        return age > 0 && age <= 3;
+    };
+    SCHEDULES.filter(other => other !== def && !getSchedule(other, month, year) && state[other.key].some(recent))
+        .forEach(other => getServiceDays(month, year).forEach(service => {
+            [...new Set(other.slots.map(s => s.list))].forEach(list => {
+                const able = state.members[list].filter(m => canServe(m, service.period) && !isUnavailable(m, service.date));
+                const share = other.slots.filter(s => s.list === list).length / able.length;
+                able.forEach(m => {
+                    const name = normalizeName(m.name);
+                    loads.set(name, (loads.get(name) || 0) + share);
+                });
+            });
+        }));
+    return loads;
+}
+
 async function autoFill() {
     const { def, month, year } = form;
     const members = allMembers([...new Set(def.slots.map(s => s.list))]);
@@ -865,12 +940,24 @@ async function autoFill() {
     if (form.services.some(s => Object.values(s).some(Boolean)) &&
         !await ask('Preencher de novo?', 'Os nomes que estão nesta escala serão trocados.', 'Preencher')) return;
 
-    const previous = month === 0 ? getSchedule(def, 11, year - 1) : getSchedule(def, month - 1, year);
+    const others = countOthers(def, month, year);
+    const expected = expectedLoads(def, month, year);
+    const [before, after] = [new Date(year, month - 1, 1), new Date(year, month + 1, 1)]
+        .map(d => getAppearances(d.getMonth(), d.getFullYear()));
+    const around = [...before, ...after, ...getAppearances(month, year).filter(a => a.def !== def)];
+
     form.services = Scheduler.generate({
         services: form.days,
         slots: def.slots,
         members,
-        previousNames: previous ? toList(previous.services).flatMap(s => def.slots.map(x => s[x.field]).filter(Boolean)) : [],
+        getOthers: member => {
+            const name = normalizeName(member.name);
+            return {
+                dates: around.filter(a => a.name === name),
+                load: sumCounts(others.get(name)) + (expected.get(name) || 0),
+                previous: before.filter(a => a.name === name).length
+            };
+        },
         getBusyNames: date => getBusyNames(def, date),
         allowConflict: def.allowConflict
     });
